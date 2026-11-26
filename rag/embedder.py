@@ -41,13 +41,15 @@ class Embedder:
 
     def __init__(self) -> None:
         api_key = settings.gemini_api_key
-        if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY ortam değişkeni ayarlanmamış. "
-                ".env dosyasını kontrol edin."
-            )
-        genai.configure(api_key=api_key)
         self._model = EMBEDDING_MODEL
+        self.ready = bool(api_key)
+        if not self.ready:
+            logger.warning(
+                "[Embedder] GEMINI_API_KEY ayarlı değil; vektör embedding devre dışı. "
+                "Çevrimdışı BM25 arama modu aktif."
+            )
+            return
+        genai.configure(api_key=api_key)
         logger.info("[Embedder] Gemini %s hazır.", self._model)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
@@ -61,6 +63,12 @@ class Embedder:
         Returns:
             Her metne karşılık gelen vektör listesi.
         """
+        if not self.ready:
+            raise RuntimeError(
+                "GEMINI_API_KEY ortam değişkeni ayarlanmamış. "
+                ".env dosyasını kontrol edin."
+            )
+
         all_vectors: list[list[float]] = []
         total = len(texts)
 
@@ -88,9 +96,11 @@ class Embedder:
         """
         Tek sorgu embedding'i üret (retrieval için).
         RETRIEVAL_QUERY task type kullanılır — indexlemeden farklı.
-        Kullanıcı arayüzünde hızlı yanıt için max_retries=2 ve kısa timeout kullanılır.
+        Kullanıcı arayüzünde hızlı yanıt ve çevrimdışı geçiş için kısa timeout kullanılır.
         """
-        vectors = self._embed_with_retry([text], task_type=TASK_TYPE_QUERY, max_retries=3, is_interactive=True)
+        if not self.ready:
+            raise RuntimeError("Gemini embedding devre dışı (GEMINI_API_KEY ayarlı değil).")
+        vectors = self._embed_with_retry([text], task_type=TASK_TYPE_QUERY, max_retries=2, is_interactive=True)
         return vectors[0]
 
     def _embed_with_retry(
@@ -103,11 +113,11 @@ class Embedder:
         """
         Üstel ve kota duyarlı bekleme ile retry mantığı.
         429 Rate limit veya geçici API hatalarında adaptif bekler.
-        is_interactive=True ise (kullanıcı aramaları) bekleme süresi maks 2s ile sınırlanır.
+        is_interactive=True ise (kullanıcı aramaları) ağ/DNS kesintisinde hızla BM25'e geçer.
         """
         import re
 
-        timeout = 10.0 if is_interactive else 30.0
+        timeout = 6.0 if is_interactive else 30.0
 
         for attempt in range(max_retries):
             try:
@@ -128,9 +138,26 @@ class Embedder:
             except Exception as exc:
                 err_str = str(exc).lower()
                 is_quota = "429" in err_str or "quota" in err_str or "exhausted" in err_str
+                is_offline = any(
+                    k in err_str
+                    for k in (
+                        "dns",
+                        "name resolution",
+                        "failed to connect",
+                        "network",
+                        "nodename nor servname",
+                        "api_key",
+                        "api key",
+                    )
+                )
+
+                # Çevrimdışı / ağ erişim hatasında kullanıcıyı bekletmeden hızlıca BM25 fallback'e düş
+                if is_interactive and is_offline:
+                    logger.warning("[Embedder] Ağ/API erişilemedi (%s). Yerel BM25 moduna geçiliyor.", exc)
+                    raise
 
                 if is_interactive:
-                    wait = 1.0 + (attempt * 1.0)  # 1s, 2s
+                    wait = 0.5 + (attempt * 0.5)
                 elif is_quota:
                     # Hata mesajında "retry in X.Xs" varsa yakala
                     retry_match = re.search(r"retry\s+in\s+([\d\.]+)\s*s", err_str)

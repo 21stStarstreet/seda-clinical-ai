@@ -141,7 +141,7 @@ else
                             <td class="audit-hasta">@(!string.IsNullOrEmpty(log.HastaAdi) ? log.HastaAdi : MaskId(log.HastaId))</td>
                             <td>
                                 <span class="badge-version">
-                                    @(string.IsNullOrEmpty(log.ModelVersion) ? "—" : $"v{log.ModelVersion}")
+                                    @(string.IsNullOrEmpty(log.ModelVersion) ? "—" : $"v{log.ModelVersion.TrimStart('v', 'V')}")
                                 </span>
                             </td>
                             <td>@KararBadge(log.Tahmin?.Ftr == true)</td>
@@ -190,7 +190,15 @@ else
                         </h3>
                         <p style="font-size:12px;color:var(--text-muted);margin:4px 0 0;">
                             Hasta: <strong style="color:var(--accent);">@(!string.IsNullOrEmpty(pi.HastaAdi) ? pi.HastaAdi : MaskId(pi.HastaId))</strong>
-                            &nbsp;·&nbsp; @(string.IsNullOrEmpty(pr.ModelVersiyonu) ? "Model: —" : $"Model {pr.ModelVersiyonu}")
+                            &nbsp;·&nbsp; @(string.IsNullOrEmpty(pr.ModelVersiyonu) ? "Model: —" : ClinicalInterpretationHelper.FormatModelVersion(pr.ModelVersiyonu))
+                            @if (!string.IsNullOrEmpty(pr.HekimAdi))
+                            {
+                                <span> &nbsp;·&nbsp; Hekim: <strong>@pr.HekimAdi</strong></span>
+                            }
+                            @if (!string.IsNullOrEmpty(pr.DegerlendirmeTarihi))
+                            {
+                                <span> &nbsp;·&nbsp; @FormatTarih(pr.DegerlendirmeTarihi)</span>
+                            }
                             &nbsp;·&nbsp; @(pr.IslemSuresiMs?.ToString("F0") ?? "-") ms
                         </p>
                     </div>
@@ -253,12 +261,53 @@ else
                             </span>
                         </div>
                         <div class="audit-param-item">
+                            <span class="audit-param-label">Psoriazis Tipi</span>
+                            <span class="audit-param-value">@(string.IsNullOrWhiteSpace(pi.PsoriazisTipi) ? "Plak" : pi.PsoriazisTipi)</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(pi.Cinsiyet))
+                        {
+                            <div class="audit-param-item">
+                                <span class="audit-param-label">Cinsiyet</span>
+                                <span class="audit-param-value">@pi.Cinsiyet</span>
+                            </div>
+                        }
+                        @if (pi.HastalikSuresiAy.HasValue)
+                        {
+                            <div class="audit-param-item">
+                                <span class="audit-param-label">Hastalık Süresi</span>
+                                <span class="audit-param-value">@ClinicalInterpretationHelper.FormatHastalikSuresi(pi.HastalikSuresiAy.Value)</span>
+                            </div>
+                        }
+                        @if (pi.EklemBulgulari.HasValue)
+                        {
+                            <div class="audit-param-item">
+                                <span class="audit-param-label">Eklem Bulguları</span>
+                                <span class="audit-param-value @(pi.EklemBulgulari.Value ? "value-warn" : "")">
+                                    @(pi.EklemBulgulari.Value ? HtmlCheckVar : HtmlCrossYok)
+                                </span>
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(pi.OncekiSistemikYanit))
+                        {
+                            <div class="audit-param-item">
+                                <span class="audit-param-label">Önceki Sistemik</span>
+                                <span class="audit-param-value">@ClinicalInterpretationHelper.FormatOncekiSistemikYanit(pi.OncekiSistemikYanit).Deger</span>
+                            </div>
+                        }
+                        <div class="audit-param-item">
                             <span class="audit-param-label">Sigara</span>
                             <span class="audit-param-value @(pi.Sigara ? "value-warn" : "")">
                                 @(pi.Sigara ? HtmlCheckKullanici : HtmlCrossYok)
                             </span>
                         </div>
                     </div>
+                    @if (!string.IsNullOrWhiteSpace(pi.HekimNotu))
+                    {
+                        <div style="margin-top:12px;padding:10px 14px;border-left:3px solid var(--accent);background:var(--bg-primary);border-radius:8px;font-size:13px;">
+                            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px;">Hekim Klinik Gözlem Notu</div>
+                            <div style="color:var(--text-primary);line-height:1.5;">@pi.HekimNotu</div>
+                        </div>
+                    }
                 </div>
 
                 @* ── AI Kararları ── *@
@@ -290,14 +339,15 @@ else
                                     <div class="shap-list">
                                         @foreach (var f in card.TopFaktorler.Take(4))
                                         {
+                                            var isZeroShap = Math.Abs(f.ShapDegeri) < 0.0005;
                                             <div class="shap-item">
                                                 <div class="shap-item-label">
                                                     <span>@f.Ozellik</span>
-                                                    <span>@(f.ShapDegeri > 0 ? "▲" : "▼") @Math.Abs(f.ShapDegeri).ToString("F3")</span>
+                                                    <span>@(isZeroShap ? "•" : (f.ShapDegeri > 0 ? "▲" : "▼")) @Math.Abs(f.ShapDegeri).ToString("F3")</span>
                                                 </div>
                                                 <div class="shap-bar-bg">
-                                                    <div class="shap-bar-fill @(f.ShapDegeri >= 0 ? "shap-positive" : "shap-negative")"
-                                                         style="width:@(card.ShapBarWidth(f))%"></div>
+                                                    <div class="shap-bar-fill @(isZeroShap ? "" : (f.ShapDegeri > 0 ? "shap-positive" : "shap-negative"))"
+                                                         style="width:@(isZeroShap ? 0 : card.ShapBarWidth(f))%"></div>
                                                 </div>
                                             </div>
                                         }
@@ -309,7 +359,7 @@ else
                 </div>
 
                 @* ── Klinik Açıklama ── *@
-                @if (!string.IsNullOrWhiteSpace(pr.LlmAciklamasi))
+                @if (!string.IsNullOrWhiteSpace(pr.LlmAciklamasi) || !string.IsNullOrWhiteSpace(pr.LlmOzet) || (pr.EkYonlendirmeler is { Count: > 0 }))
                 {
                     <div class="audit-section">
                         <div class="audit-section-title"><i class="ph-duotone ph-chat-text" style="margin-right:4px;"></i>Klinik Açıklama (Yapay Zeka Yorumu)</div>
@@ -320,17 +370,102 @@ else
                                 <span style="margin-left:auto;font-size:11px;color:var(--text-muted);">
                                     @if (pr.LlmFallbackUsed)
                                     {
-                                        <span style="color:#f59e0b;font-weight:600;margin-right:4px;display:flex;align-items:center;gap:4px;"><i class="ph-bold ph-warning"></i> Standart Şablon (Sunucu Hatası)</span>
+                                        <span style="color:#f59e0b;font-weight:600;margin-right:4px;display:inline-flex;align-items:center;gap:4px;"><i class="ph-bold ph-warning"></i> @ClinicalInterpretationHelper.FormatLlmProviderDisplay(pr.LlmProviderUsed, pr.LlmFallbackUsed)</span>
                                     }
                                     else
                                     {
-                                        <span style="margin-right:4px;">Gemini Flash</span>
+                                        <span style="margin-right:4px;">@ClinicalInterpretationHelper.FormatLlmProviderDisplay(pr.LlmProviderUsed, false)</span>
                                     }
-                                    &middot; Model @(pr.ModelVersiyonu)
+                                    &middot; @ClinicalInterpretationHelper.FormatModelVersion(pr.ModelVersiyonu)
                                 </span>
                             </div>
-                            <div class="llm-text">@pr.LlmAciklamasi</div>
+                            @if (!string.IsNullOrWhiteSpace(pr.LlmOzet))
+                            {
+                                <div style="margin:10px 0;padding:10px 12px;border-left:3px solid #f59e0b;background:rgba(245,158,11,0.08);border-radius:6px;font-size:13px;line-height:1.5;">
+                                    <strong style="display:block;font-size:11px;text-transform:uppercase;color:#f59e0b;margin-bottom:3px;">Hızlı Karar Özeti</strong>
+                                    @pr.LlmOzet
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(pr.LlmAciklamasi))
+                            {
+                                var auditSections = ClinicalInterpretationHelper.ParseEpikrizSections(pr.LlmAciklamasi);
+                                <div class="llm-cards-stream" style="margin-top:10px;gap:10px;">
+                                    @foreach (var sec in auditSections)
+                                    {
+                                        var lowerT = sec.Title.ToLowerInvariant();
+                                        var secCss = lowerT.Contains("önerilmeme") || lowerT.Contains("gerekçesi")
+                                            ? "card-passive"
+                                            : (lowerT.Contains("fizik tedavi") || lowerT.Contains("ftr")
+                                                ? "card-ftr"
+                                                : (lowerT.Contains("sistemik") || lowerT.Contains("biyolojik")
+                                                    ? "card-systemic"
+                                                    : (lowerT.Contains("aile hekimli") ? "card-primary" : "card-general")));
+                                        <div class="clinical-decision-card @secCss" style="padding:12px 15px;">
+                                            <div class="decision-card-header" style="margin-bottom:6px;padding-bottom:6px;">
+                                                <div class="decision-header-title">
+                                                    <h4 style="font-size:13.5px;">@sec.Title</h4>
+                                                </div>
+                                            </div>
+                                            <div class="decision-card-body" style="font-size:13px;line-height:1.65;">
+                                                @sec.Content
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
                         </div>
+                        @if (pr.EkYonlendirmeler is { Count: > 0 })
+                        {
+                            <div class="ek-yonlendirmeler-container" style="margin-top:14px;">
+                                <div class="ek-yonlendirmeler-header">
+                                    <div class="ek-header-title">
+                                        <i class="ph-bold ph-git-branch"></i>
+                                        <span>Ek Branş &amp; Konsültasyon Önerileri</span>
+                                        <span class="ek-badge-advisory">Klinik Not &amp; Komorbidite Bazlı (ML Dışı)</span>
+                                    </div>
+                                </div>
+                                <div class="ek-cards-grid">
+                                    @foreach (var ek in ClinicalInterpretationHelper.SortEkYonlendirmeler(pr.EkYonlendirmeler))
+                                    {
+                                        var st = ClinicalInterpretationHelper.GetEkReferralStyle(ek.Birim, ek.Durum, ek.Oncelik);
+                                        <div class="ek-decision-card @st.CardCssClass">
+                                            <div class="ek-card-top">
+                                                <div class="ek-branch-info">
+                                                    <span class="ek-icon"><i class="@st.IconClass"></i></span>
+                                                    <div class="ek-branch-names">
+                                                        <h5>@ek.Birim</h5>
+                                                        @if (!string.IsNullOrWhiteSpace(ek.TetikleyenBulgu))
+                                                        {
+                                                            <span class="ek-trigger"><i class="ph-bold ph-funnel"></i> @ek.TetikleyenBulgu</span>
+                                                        }
+                                                    </div>
+                                                </div>
+                                                <div class="ek-badges-group">
+                                                    <span class="ek-status-pill @st.StatusPillCss">@ClinicalInterpretationHelper.FormatEkDurumBadge(ek.Durum)</span>
+                                                    @if (!string.IsNullOrWhiteSpace(ek.Oncelik) && !ek.Oncelik.Contains("Gerekli Değil", StringComparison.OrdinalIgnoreCase))
+                                                    {
+                                                        <span class="ek-priority-pill @st.PriorityPillCss">@ek.Oncelik</span>
+                                                    }
+                                                </div>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(ek.Gerekce))
+                                            {
+                                                <div class="ek-card-body">
+                                                    @ek.Gerekce
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                        @if (pr.KilavuzAtiflar is { Count: > 0 })
+                        {
+                            <div style="margin-top:10px;font-size:12px;color:var(--text-secondary);">
+                                <strong>Klinik Dayanak Atıfları:</strong>
+                                @string.Join(" · ", pr.KilavuzAtiflar)
+                            </div>
+                        }
                     </div>
                 }
 
@@ -604,7 +739,7 @@ else
             var pdfBytes = PdfService.GenerateReport(
                 _seciliDetay.PredictionResponse,
                 _seciliDetay.PatientInput,
-                _kullanici ?? "Doktor"
+                _seciliDetay.PredictionResponse.HekimAdi ?? _kullanici ?? "Doktor"
             );
 
             var base64 = Convert.ToBase64String(pdfBytes);
@@ -659,8 +794,12 @@ else
 
     private static string FormatTarih(string ts)
     {
-        if (DateTime.TryParse(ts, out var dt))
-            return dt.ToString("dd.MM.yyyy HH:mm");
+        if (DateTimeOffset.TryParse(
+                ts,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var dto))
+            return dto.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
         return ts;
     }
 

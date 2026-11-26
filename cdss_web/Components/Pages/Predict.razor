@@ -58,7 +58,9 @@
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Cinsiyet</label>
-                                <select class="form-input" @bind="_cinsiyet">
+                                <select class="form-input"
+                                        value="@(_patient.Cinsiyet ?? "")"
+                                        @onchange="@(e => _patient.Cinsiyet = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value?.ToString())">
                                     <option value="">Belirtilmedi</option>
                                     <option value="Erkek">Erkek</option>
                                     <option value="Kadın">Kadın</option>
@@ -77,10 +79,13 @@
                                        @onchange="OnDogumTarihiChanged" />
                             </div>
                             <div class="form-group">
-                                <label class="form-label">İlk Psoriazis Tanı Tarihi</label>
+                                <label class="form-label">
+                                    İlk Psoriazis Tanı Tarihi
+                                    <span style="color:var(--text-muted);font-weight:400;font-size:11px;">hastalık süresi otomatik hesaplanır</span>
+                                </label>
                                 <input type="date" class="form-input"
                                        value="@_ilkTaniTarihi"
-                                       @onchange="@(e => _ilkTaniTarihi = e.Value?.ToString())" />
+                                       @onchange="OnIlkTaniTarihiChanged" />
                             </div>
                         </div>
 
@@ -214,10 +219,51 @@
                     <ValidationMessage class="validation-message" For="@(() => _patient.Yas)" />
                 </div>
 
+                <div class="form-group">
+                    <label class="form-label">
+                        Hastalık Süresi <span>(ay, opsiyonel)</span>
+                    </label>
+                    <InputNumber class="form-input"
+                                 placeholder="Tanı tarihinden veya elle ay giriniz"
+                                 @bind-Value="_patient.HastalikSuresiAy" />
+                    <span class="form-hint">@HastalikSuresiHint(_patient.HastalikSuresiAy)</span>
+                    <ValidationMessage class="validation-message" For="@(() => _patient.HastalikSuresiAy)" />
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">
+                        Eklem Bulguları <span>(opsiyonel)</span>
+                    </label>
+                    <select class="form-input"
+                            value="@EklemBulgulariSelectValue"
+                            @onchange="OnEklemBulgulariChanged">
+                        <option value="">Belirtilmedi (Değerlendirilmedi)</option>
+                        <option value="true">Var (Eklem şişliği, hassasiyet, daktilit vb.)</option>
+                        <option value="false">Yok (Aktif eklem bulgusu saptanmadı)</option>
+                    </select>
+                    <span class="form-hint">@ClinicalInterpretationHelper.FormatEklemBulgulari(_patient.EklemBulgulari).Yorum</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">
+                        Önceki Sistemik Tedavi Yanıtı <span>(opsiyonel)</span>
+                    </label>
+                    <select class="form-input"
+                            value="@(_patient.OncekiSistemikYanit ?? "")"
+                            @onchange="@(e => _patient.OncekiSistemikYanit = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value?.ToString())">
+                        <option value="">Belirtilmedi</option>
+                        <option value="yok">Daha önce sistemik tedavi almadı</option>
+                        <option value="iyi">İyi yanıt</option>
+                        <option value="kotu">Yetersiz yanıt / İntolerans</option>
+                        <option value="bilinmiyor">Bilinmiyor</option>
+                    </select>
+                    <span class="form-hint">@ClinicalInterpretationHelper.FormatOncekiSistemikYanit(_patient.OncekiSistemikYanit).Yorum</span>
+                </div>
+
             </div>
 
             <!-- Hekim Notu -->
-            <div class="form-group" style="margin-bottom:24px;">
+            <div class="form-group" style="margin-bottom:20px;">
                 <label class="form-label">
                     Hekim Notu
                     <span style="font-size:12px;font-weight:500;color:var(--text-secondary);font-style:italic;">(isteğe bağlı)</span>
@@ -227,6 +273,39 @@
                           rows="3"
                           @bind="_hekimNotu"
                           style="resize:vertical;"></textarea>
+            </div>
+
+            <!-- Yapay Zekâ Motoru Seçimi (Dual-Engine Kaydıraç) -->
+            <div class="llm-engine-selector-box">
+                <div style="display:flex;align-items:center;gap:10px;">
+                    <i class="ph-duotone ph-cpu" style="font-size:22px;color:var(--accent);flex-shrink:0;"></i>
+                    <div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <span style="font-size:13px;font-weight:600;color:var(--text-primary);">Açıklama Motoru (LLM)</span>
+                            <span class="llm-status-badge @GetOllamaStatusClass()" title="@GetOllamaTooltip()">
+                                <span class="llm-live-dot @GetOllamaStatusClass()"></span>
+                                <span>@GetOllamaStatusLabel()</span>
+                            </span>
+                        </div>
+                        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Klinik epikriz ve SHAP gerekçesini üretecek yapay zekâ motorunu seçin</div>
+                    </div>
+                </div>
+
+                <div class="rag-segmented-track" id="predictEngineTrack" style="margin:0;flex-shrink:0;">
+                    <div class="rag-active-slider" id="predictEngineSlider"></div>
+                    <button type="button" class="rag-pill-btn @(_patient.LlmProvider == "gemini" ? "active" : "")"
+                            @onclick='() => SetPredictLlmProvider("gemini")'>
+                        <span class="rag-pill-label">🌐 Google Gemini (Bulut)</span>
+                    </button>
+                    <button type="button" class="rag-pill-btn @(_patient.LlmProvider == "ollama" ? "active" : "")"
+                            @onclick='() => SetPredictLlmProvider("ollama")'
+                            title="@GetOllamaTooltip()">
+                        <span class="rag-pill-label">
+                            🖥️ Yerel LLM (Lenovo Qwen)
+                            <span class="llm-live-dot @GetOllamaStatusClass()"></span>
+                        </span>
+                    </button>
+                </div>
             </div>
 
             </fieldset>
@@ -268,8 +347,24 @@
             <p style="font-size:12px;color:var(--text-secondary);margin-top:4px;">
                 Tip: <strong>@_patient.PsoriazisTipi</strong> &nbsp;·&nbsp;
                 Yaş: <strong>@(_patient.Yas.HasValue ? _patient.Yas.ToString() : "Girilmedi")</strong> &nbsp;·&nbsp;
+                @if (!string.IsNullOrWhiteSpace(_patient.Cinsiyet))
+                {
+                    <span>Cinsiyet: <strong>@_patient.Cinsiyet</strong> &nbsp;·&nbsp; </span>
+                }
+                @if (_patient.HastalikSuresiAy.HasValue)
+                {
+                    <span>Süre: <strong>@ClinicalInterpretationHelper.FormatHastalikSuresi(_patient.HastalikSuresiAy.Value)</strong> &nbsp;·&nbsp; </span>
+                }
                 BSA: <strong>@(_patient.Bsa.HasValue ? $"%{_patient.Bsa}" : "Girilmedi")</strong> &nbsp;·&nbsp;
                 DLQI: <strong>@(_patient.Dlqi.HasValue ? _patient.Dlqi.ToString() : "Girilmedi")</strong>
+                @if (_patient.EklemBulgulari.HasValue)
+                {
+                    <span> &nbsp;·&nbsp; Eklem Bulgusu: <strong>@(_patient.EklemBulgulari.Value ? "Var" : "Yok")</strong></span>
+                }
+                @if (!string.IsNullOrWhiteSpace(_patient.OncekiSistemikYanit))
+                {
+                    <span> &nbsp;·&nbsp; Önceki Sistemik: <strong>@ClinicalInterpretationHelper.FormatOncekiSistemikYanit(_patient.OncekiSistemikYanit).Deger</strong></span>
+                }
             </p>
         </div>
         <div style="display:flex;gap:8px;">
@@ -361,7 +456,7 @@
     </div>
 
     <!-- LLM Açıklama — Modern Klinik Epikriz Paneli -->
-    @if (!string.IsNullOrWhiteSpace(_result.LlmAciklamasi))
+    @if (!string.IsNullOrWhiteSpace(_result.LlmAciklamasi) || (_result.EkYonlendirmeler is { Count: > 0 }))
     {
         <div id="llmBoxPanel" class="llm-box fade-in">
             <!-- Üst Kontrol Barı: Başlık, Chip'ler, Görünüm Seçici ve Kopyalama -->
@@ -371,6 +466,18 @@
                         <i class="ph-fill ph-sparkle"></i>
                         <span>Klinik Karar Epikrizi</span>
                     </div>
+                    @if (_result.LlmProviderUsed == "ollama")
+                    {
+                        <span style="background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.3);padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="ph-bold ph-desktop"></i> Yerel LLM (Lenovo Qwen)
+                        </span>
+                    }
+                    else if (_result.LlmProviderUsed == "gemini")
+                    {
+                        <span style="background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="ph-bold ph-cloud"></i> Google Gemini
+                        </span>
+                    }
                     @if (_result.LlmFallbackUsed)
                     {
                         <span class="llm-status-pill warning"><i class="ph-bold ph-warning"></i> Şablon Modu</span>
@@ -429,15 +536,23 @@
                 {
                     <span class="clinical-chip warning"><i class="ph-bold ph-clock"></i> Sabah Tutukluğu &gt;30dk</span>
                 }
+                @if (_patient.EklemBulgulari == true)
+                {
+                    <span class="clinical-chip warning"><i class="ph-bold ph-bone"></i> Eklem Bulguları Var</span>
+                }
                 @if (_patient.TirnakTutulumu)
                 {
                     <span class="clinical-chip warning"><i class="ph-bold ph-hand"></i> Tırnak Tutulumu</span>
+                }
+                @if (_patient.Dlqi.HasValue && _patient.Dlqi.Value > 10)
+                {
+                    <span class="clinical-chip danger"><i class="ph-bold ph-heart-break"></i> DLQI: @_patient.Dlqi.Value.ToString("F0") (&gt;10)</span>
                 }
                 @if (!string.IsNullOrWhiteSpace(_patient.HekimNotu))
                 {
                     <span class="clinical-chip info" title="@_patient.HekimNotu"><i class="ph-bold ph-notepad"></i> Hekim Notu Dahil Edildi</span>
                 }
-                @if (_patient.Ldl.HasValue && _patient.Ldl.Value >= 160)
+                @if (_patient.Ldl.HasValue && _patient.Ldl.Value > 130)
                 {
                     <span class="clinical-chip info"><i class="ph-bold ph-heartbeat"></i> Yüksek LDL (@_patient.Ldl.Value)</span>
                 }
@@ -479,6 +594,56 @@
                     }
                 </div>
             </div>
+
+            @if (_result.EkYonlendirmeler is { Count: > 0 })
+            {
+                <div class="ek-yonlendirmeler-container fade-scale-in">
+                    <div class="ek-yonlendirmeler-header">
+                        <div class="ek-header-title">
+                            <i class="ph-bold ph-git-branch"></i>
+                            <span>Ek Branş &amp; Konsültasyon Önerileri</span>
+                            <span class="ek-badge-advisory">Klinik Not &amp; Komorbidite Bazlı (ML Dışı)</span>
+                        </div>
+                        <span class="ek-header-sub">
+                            3 temel ML kararı dışında kalan, muayene notu ve eşlik eden klinik parametrelere dayalı multidisipliner değerlendirmelerdir.
+                        </span>
+                    </div>
+
+                    <div class="ek-cards-grid">
+                        @foreach (var ek in ClinicalInterpretationHelper.SortEkYonlendirmeler(_result.EkYonlendirmeler))
+                        {
+                            var st = ClinicalInterpretationHelper.GetEkReferralStyle(ek.Birim, ek.Durum, ek.Oncelik);
+                            <div class="ek-decision-card @st.CardCssClass">
+                                <div class="ek-card-top">
+                                    <div class="ek-branch-info">
+                                        <span class="ek-icon"><i class="@st.IconClass"></i></span>
+                                        <div class="ek-branch-names">
+                                            <h5>@ek.Birim</h5>
+                                            @if (!string.IsNullOrWhiteSpace(ek.TetikleyenBulgu))
+                                            {
+                                                <span class="ek-trigger"><i class="ph-bold ph-funnel"></i> @ek.TetikleyenBulgu</span>
+                                            }
+                                        </div>
+                                    </div>
+                                    <div class="ek-badges-group">
+                                        <span class="ek-status-pill @st.StatusPillCss">@ClinicalInterpretationHelper.FormatEkDurumBadge(ek.Durum)</span>
+                                        @if (!string.IsNullOrWhiteSpace(ek.Oncelik) && !ek.Oncelik.Contains("Gerekli Değil", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <span class="ek-priority-pill @st.PriorityPillCss">@ek.Oncelik</span>
+                                        }
+                                    </div>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(ek.Gerekce))
+                                {
+                                    <div class="ek-card-body">
+                                        @ek.Gerekce
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
         </div>
     }
 
@@ -517,6 +682,59 @@
     private bool _ozetGoster = false;
     private bool _epikrizKopyalandi = false;
 
+    // --- LLM Canlı Sağlık Durumu ---
+    private LlmStatusResponse? _llmStatus;
+    private bool _statusChecked = false;
+
+    private async Task LoadLlmStatusAsync()
+    {
+        try
+        {
+            var status = await ApiService.GetLlmStatusAsync();
+            _llmStatus = status;
+        }
+        catch { }
+        finally
+        {
+            _statusChecked = true;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private string GetOllamaStatusClass()
+    {
+        if (!_statusChecked) return "checking";
+        return _llmStatus?.Ollama?.Online == true ? "online" : "offline";
+    }
+
+    private string GetOllamaStatusLabel()
+    {
+        if (!_statusChecked) return "Lenovo: Kontrol ediliyor…";
+        return _llmStatus?.Ollama?.Online == true ? "Lenovo Qwen: Çevrimiçi" : "Lenovo Qwen: Kapalı";
+    }
+
+    private string GetOllamaTooltip()
+    {
+        if (!_statusChecked) return "Lenovo GPU sunucu durumu kontrol ediliyor…";
+        var ollama = _llmStatus?.Ollama;
+        if (ollama is null) return "API bağlantısı sağlanamadı.";
+        return ollama.Online
+            ? $"Çevrimiçi ({ollama.Host} · Model: {ollama.Model})"
+            : $"Çevrimdışı ({ollama.StatusMessage ?? "Bağlantı yok"}). Seçilirse otomatik Gemini yedeğine geçer.";
+    }
+
+    private async Task SetPredictLlmProvider(string provider)
+    {
+        if (_patient.LlmProvider == provider) return;
+        _patient.LlmProvider = provider;
+        StateHasChanged();
+        try
+        {
+            await JS.InvokeVoidAsync("updateSegmentedSlider", "predictEngineTrack", "predictEngineSlider");
+        }
+        catch { }
+    }
+
     private async Task SetOzetGoster(bool ozet)
     {
         if (_ozetGoster == ozet) return;
@@ -532,10 +750,30 @@
 
     private async Task CopyEpikrizToClipboard()
     {
-        var textToCopy = _ozetGoster && !string.IsNullOrWhiteSpace(_result?.LlmOzet)
+        var baseText = _ozetGoster && !string.IsNullOrWhiteSpace(_result?.LlmOzet)
             ? _result.LlmOzet
             : _result?.LlmAciklamasi ?? "";
 
+        var sb = new System.Text.StringBuilder();
+        if (!string.IsNullOrWhiteSpace(baseText))
+            sb.Append(baseText.Trim());
+
+        if (_result?.EkYonlendirmeler is { Count: > 0 })
+        {
+            if (sb.Length > 0) sb.AppendLine().AppendLine();
+            sb.AppendLine("Ek Branş ve Konsültasyon Önerileri (Klinik Not & Komorbidite Bazlı):");
+            foreach (var ek in ClinicalInterpretationHelper.SortEkYonlendirmeler(_result.EkYonlendirmeler))
+            {
+                var statusText = ClinicalInterpretationHelper.FormatEkDurumBadge(ek.Durum);
+                sb.AppendLine($"• {ek.Birim} [{statusText} - {ek.Oncelik}]");
+                if (!string.IsNullOrWhiteSpace(ek.TetikleyenBulgu))
+                    sb.AppendLine($"  Tetikleyen Bulgu: {ek.TetikleyenBulgu}");
+                if (!string.IsNullOrWhiteSpace(ek.Gerekce))
+                    sb.AppendLine($"  Gerekçe: {ek.Gerekce}");
+            }
+        }
+
+        var textToCopy = sb.ToString().Trim();
         if (string.IsNullOrWhiteSpace(textToCopy)) return;
 
         var success = await JS.InvokeAsync<bool>("copyToClipboard", textToCopy);
@@ -551,40 +789,22 @@
 
     private record EpikrizCard(string Title, string Content, string CssClass, string BadgeText, string BadgeCssClass, string IconClass);
 
-    private List<EpikrizCard> ParseEpikrizCards(string rawText)
+    private List<EpikrizCard> ParseEpikrizCards(string? rawText)
     {
         var list = new List<EpikrizCard>();
-        if (string.IsNullOrWhiteSpace(rawText)) return list;
+        var sections = ClinicalInterpretationHelper.ParseEpikrizSections(rawText);
 
-        // Metin çift satır sonu ile paragraflara ayrılır
-        var paragraphs = rawText.Split(new[] { "\n\n", "\r\n\r\n" }, StringSplitOptions.RemoveEmptyEntries);
-
-        foreach (var para in paragraphs)
+        foreach (var sec in sections)
         {
-            var trimmed = para.Trim();
-            if (string.IsNullOrWhiteSpace(trimmed)) continue;
-
-            string title = "Klinik Değerlendirme";
-            string content = trimmed;
+            var title = sec.Title;
+            var content = sec.Content;
+            var lowerTitle = title.ToLowerInvariant();
             string cssClass = "card-general";
             string badgeText = "GEREKÇELİ NOT";
             string badgeCssClass = "badge-general";
             string iconClass = "ph-bold ph-notepad";
 
-            // Eğer **Başlık:** formatında ise başlığı ayıkla
-            if (trimmed.StartsWith("**") && trimmed.Contains("**"))
-            {
-                var firstEnd = trimmed.IndexOf("**", 2);
-                if (firstEnd > 2)
-                {
-                    title = trimmed.Substring(2, firstEnd - 2).Trim().TrimEnd(':');
-                    content = trimmed.Substring(firstEnd + 2).Trim().TrimStart(':').Trim();
-                }
-            }
-
-            var lowerTitle = title.ToLowerInvariant();
-
-            if (lowerTitle.Contains("fizik tedavi") || lowerTitle.Contains("ftr") || lowerTitle.Contains("romatoloji") || lowerTitle.Contains("artrit"))
+            if (lowerTitle.Contains("fizik tedavi") || lowerTitle.Contains("ftr"))
             {
                 cssClass = "card-ftr";
                 badgeText = "FTR KONSÜLTASYONU";
@@ -605,39 +825,44 @@
                 badgeCssClass = "badge-primary-care";
                 iconClass = "ph-bold ph-first-aid-kit";
             }
-            else if (lowerTitle.Contains("önerilmemesi") || lowerTitle.Contains("gerekçe") || lowerTitle.Contains("öncelikli değil"))
-            {
-                cssClass = "card-passive";
-                badgeText = "PASİF / GEREKÇE";
-                badgeCssClass = "badge-passive";
-                iconClass = "ph-bold ph-shield-check";
-            }
 
-            // Başlık "Önerilmemesi" içeriyorsa pasif stilini önceliklendir
+            // Başlık "Önerilmemesi" veya "gerekçe" içeriyorsa pasif stilini önceliklendir
             if (lowerTitle.Contains("önerilmemesi") || lowerTitle.Contains("gerekçesi") || lowerTitle.Contains("öncelikli görülmeme"))
             {
                 cssClass = "card-passive";
                 badgeText = "ÖNERİLMEME GEREKÇESİ";
                 badgeCssClass = "badge-passive";
+                iconClass = "ph-bold ph-shield-check";
             }
 
             list.Add(new EpikrizCard(title, content, cssClass, badgeText, badgeCssClass, iconClass));
-        }
-
-        // Eğer hiç başlık bulunamadıysa tek kart yap
-        if (!list.Any() && !string.IsNullOrWhiteSpace(rawText))
-        {
-            list.Add(new EpikrizCard("Klinik Karar Notu", rawText, "card-general", "EPİKRİZ", "badge-general", "ph-bold ph-notepad"));
         }
 
         return list;
     }
 
     // --- İsteğe Bağlı Kimlik State ---
-    private string _cinsiyet = "";
     private string? _dogumTarihi;
     private string? _ilkTaniTarihi;
     private string? _hekimNotu;
+
+    private string EklemBulgulariSelectValue => _patient.EklemBulgulari switch
+    {
+        true  => "true",
+        false => "false",
+        null  => ""
+    };
+
+    private void OnEklemBulgulariChanged(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString();
+        _patient.EklemBulgulari = v switch
+        {
+            "true"  => true,
+            "false" => false,
+            _       => null
+        };
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -645,6 +870,16 @@
         {
             var state = await AuthStateProvider.GetAuthenticationStateAsync();
             _doktorAdi = state.User.Identity?.Name ?? "Bilinmeyen Hekim";
+            _ = LoadLlmStatusAsync();
+        }
+
+        if (!_showResult)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("initSegmentedSlider", "predictEngineTrack", "predictEngineSlider");
+            }
+            catch { }
         }
 
         if (_showResult && !string.IsNullOrWhiteSpace(_result?.LlmOzet))
@@ -660,11 +895,11 @@
     private void OnDogumTarihiChanged(ChangeEventArgs e)
     {
         _dogumTarihi = e.Value?.ToString();
-        if (DateTime.TryParse(_dogumTarihi, out var dob))
+        if (DateTime.TryParse(_dogumTarihi, out var dob) && dob.Date <= DateTime.Today)
         {
             var age = DateTime.Today.Year - dob.Year;
             if (dob.Date > DateTime.Today.AddYears(-age)) age--;
-            _patient.Yas = age > 0 ? age : null;
+            _patient.Yas = (age >= 0 && age <= 120) ? age : null;
         }
         else
         {
@@ -672,11 +907,27 @@
         }
     }
 
+    private void OnIlkTaniTarihiChanged(ChangeEventArgs e)
+    {
+        _ilkTaniTarihi = e.Value?.ToString();
+        if (DateTime.TryParse(_ilkTaniTarihi, out var diag) && diag.Date <= DateTime.Today)
+        {
+            var today = DateTime.Today;
+            var months = (today.Year - diag.Year) * 12 + (today.Month - diag.Month);
+            if (today.Day < diag.Day) months--;
+            _patient.HastalikSuresiAy = (months >= 0 && months <= 1200) ? months : null;
+        }
+        else
+        {
+            _patient.HastalikSuresiAy = null;
+        }
+    }
+
     private async Task HandleSubmit()
     {
         _loading = true;
         _errorMessage = null;
-        _patient.HekimNotu = _hekimNotu;
+        _patient.HekimNotu = string.IsNullOrWhiteSpace(_hekimNotu) ? null : _hekimNotu.Trim();
         StateHasChanged();
 
         var (result, error) = await ApiService.PredictAsync(_patient);
@@ -697,8 +948,8 @@
 
     private void ResetForm()
     {
-        _patient = new();
-        _cinsiyet = "";
+        var selectedProvider = _patient.LlmProvider;
+        _patient = new() { LlmProvider = selectedProvider };
         _dogumTarihi = null;
         _ilkTaniTarihi = null;
         _hekimNotu = null;
@@ -706,6 +957,7 @@
         _showResult = false;
         _errorMessage = null;
         _ozetGoster = false;
+        _ = LoadLlmStatusAsync();
     }
 
     private async Task DownloadPdf()
@@ -717,7 +969,7 @@
 
         try
         {
-            var pdfBytes = PdfService.GenerateReport(_result, _patient, _doktorAdi ?? "Hekim");
+            var pdfBytes = PdfService.GenerateReport(_result, _patient, _result.HekimAdi ?? _doktorAdi ?? "Hekim");
             var base64 = Convert.ToBase64String(pdfBytes);
             var dosyaAdi = $"CDSS_Rapor_{DateTime.Now:yyyyMMdd_HHmm}.pdf";
             await JS.InvokeVoidAsync("downloadFile", dosyaAdi, "application/pdf", base64);
@@ -760,54 +1012,26 @@
         _                 => "<i class=\"ph-bold ph-flask\"></i>",
     });
 
-    private static string PasiLabel(double? v)
-    {
-        if (!v.HasValue) return "Değer giriniz";
-        if (v <= 5)  return $"{v:F1} — Hafif";
-        if (v <= 10) return $"{v:F1} — Orta şiddetli";
-        return $"{v:F1} — Şiddetli (eşik: >10)";
-    }
+    private static string PasiLabel(double? v) =>
+        v.HasValue ? $"{v.Value:F1} — {ClinicalInterpretationHelper.InterpretPasi(v.Value)}" : "Değer giriniz";
 
-    private static string VkiLabel(double? v)
-    {
-        if (!v.HasValue) return "Değer giriniz";
-        if (v < 18.5) return $"{v:F1} — Zayıf";
-        if (v < 25)   return $"{v:F1} — Normal";
-        if (v < 30)   return $"{v:F1} — Fazla kilolu";
-        if (v < 35)   return $"{v:F1} — Obez (eşik: >30)";
-        return $"{v:F1} — Morbid obez (eşik: >35)";
-    }
+    private static string VkiLabel(double? v) =>
+        v.HasValue ? $"{v.Value:F1} — {ClinicalInterpretationHelper.InterpretVki(v.Value)}" : "Değer giriniz";
 
-    private static string LdlLabel(double? v)
-    {
-        if (!v.HasValue) return "Değer giriniz";
-        if (v < 100) return $"{v:F0} mg/dL — Optimal";
-        if (v < 130) return $"{v:F0} mg/dL — Normal üst sınır";
-        if (v < 160) return $"{v:F0} mg/dL — Yüksek (eşik: >130)";
-        return $"{v:F0} mg/dL — Çok yüksek (eşik: >160)";
-    }
+    private static string LdlLabel(double? v) =>
+        v.HasValue ? $"{v.Value:F0} mg/dL — {ClinicalInterpretationHelper.InterpretLdl(v.Value)}" : "Değer giriniz";
 
-    private static string DlqiLabel(double? v)
-    {
-        if (!v.HasValue) return "Değer girilmedi (Opsiyonel)";
-        if (v <= 5)  return $"{v:F0} — Hafif etki";
-        if (v <= 10) return $"{v:F0} — Orta dereceli etki";
-        return $"{v:F0} — Kritik etki (eşik: >10)";
-    }
+    private static string DlqiLabel(double? v) =>
+        v.HasValue ? $"{v.Value:F0} — {ClinicalInterpretationHelper.InterpretDlqi(v.Value)}" : "Değer girilmedi (Opsiyonel)";
 
-    private static string BsaLabel(double? v)
-    {
-        if (!v.HasValue) return "Değer girilmedi (Opsiyonel)";
-        if (v <= 5)  return $"% {v:F0} — Hafif tutulum";
-        if (v <= 10) return $"% {v:F0} — Orta yayılım";
-        return $"% {v:F0} — Yaygın tutulum (eşik: >%10)";
-    }
+    private static string BsaLabel(double? v) =>
+        v.HasValue ? $"%{v.Value:F1} — {ClinicalInterpretationHelper.InterpretBsa(v.Value)}" : "Değer girilmedi (Opsiyonel)";
 
-    private static string YasLabel(int? v)
-    {
-        if (!v.HasValue) return "Değer girilmedi (Opsiyonel)";
-        if (v < 18) return $"{v} yaş — Pediatrik hasta";
-        if (v < 40) return $"{v} yaş — Erken başlangıçlı psoriazis";
-        return $"{v} yaş — Geç başlangıçlı / Yetişkin";
-    }
+    private static string YasLabel(int? v) =>
+        v.HasValue ? $"{v.Value} yaş — {ClinicalInterpretationHelper.InterpretYas(v.Value)}" : "Değer girilmedi (Opsiyonel)";
+
+    private static string HastalikSuresiHint(int? v) =>
+        v.HasValue
+            ? $"{ClinicalInterpretationHelper.FormatHastalikSuresi(v.Value)} — {ClinicalInterpretationHelper.InterpretHastalikSuresi(v.Value)}"
+            : "Tanı tarihi seçilebilir veya ay girilebilir (Opsiyonel)";
 }

@@ -291,11 +291,14 @@ class QueryPreprocessor:
     """
 
     def __init__(self, api_key: str, model_name: str = PREPROCESSOR_MODEL) -> None:
-        genai.configure(api_key=api_key)
         self._model_name = model_name
         self._model: Optional[genai.GenerativeModel] = None
         self._llm_available = False
-        self._init_llm()
+        if api_key:
+            genai.configure(api_key=api_key)
+            self._init_llm()
+        else:
+            logger.info("[Preprocessor] GEMINI_API_KEY yok; kural tabanlı çevrimdışı modda çalışacak.")
 
     def _init_llm(self) -> None:
         """LLM başlatmayı dene. Başarısız olursa kural tabanlı modda çalış."""

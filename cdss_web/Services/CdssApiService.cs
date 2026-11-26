@@ -92,7 +92,7 @@ public class CdssApiService
         }
         catch (TaskCanceledException)
         {
-            return (null, "Zaman aşımı: API 30 saniye içinde yanıt vermedi. Lütfen tekrar deneyin.");
+            return (null, "Zaman aşımı: API zamanında yanıt vermedi. Lütfen tekrar deneyin.");
         }
         catch (Exception ex)
         {
@@ -113,6 +113,24 @@ public class CdssApiService
         catch (Exception ex)
         {
             Console.WriteLine($"[Health Check] API'ye ulaşılamıyor: {ex.Message}");
+            return null;
+        }
+    }
+
+    // ─── /llm/status ──────────────────────────────────────────────────────────
+
+    public async Task<LlmStatusResponse?> GetLlmStatusAsync()
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var response = await _http.SendAsync(
+                new HttpRequestMessage(HttpMethod.Get, "/llm/status"), cts.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            return await response.Content.ReadFromJsonAsync<LlmStatusResponse>(_jsonOptions, cts.Token);
+        }
+        catch
+        {
             return null;
         }
     }
@@ -260,11 +278,12 @@ public class CdssApiService
     public async Task<(GuidelineQueryResponse? Result, string? Error)> QueryGuidelineAsync(
         string soru,
         List<string>? kaynakFiltre = null,
-        List<ConversationTurn>? gecmis = null)
+        List<ConversationTurn>? gecmis = null,
+        string? llmProvider = null)
     {
         try
         {
-            var body = new GuidelineQueryRequest(soru, kaynakFiltre, gecmis);
+            var body = new GuidelineQueryRequest(soru, kaynakFiltre, gecmis, llmProvider);
             var request = await CreateRequestAsync(HttpMethod.Post, "/guideline-query");
             request.Content = JsonContent.Create(body);
 

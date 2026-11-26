@@ -30,11 +30,11 @@ builder.Services.AddHttpClient("FastAPI", client =>
     client.Timeout = TimeSpan.FromSeconds(10);
 });
 
-// CDSS API Servisi için HttpClient
+// CDSS API Servisi için HttpClient (Yerel Ollama iki aşamalı triyaj + soğuk yükleme payı)
 builder.Services.AddHttpClient<CdssApiService>(client =>
 {
     client.BaseAddress = new Uri(baseUrl);
-    client.Timeout = TimeSpan.FromSeconds(90);
+    client.Timeout = TimeSpan.FromSeconds(120);
 });
 
 

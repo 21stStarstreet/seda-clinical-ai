@@ -232,12 +232,31 @@ class PatientInput(BaseModel):
     onceki_sistemik_yanit: Optional[str] = None
     cinsiyet: Optional[str] = None
     hastalik_suresi_ay: Optional[int] = Field(default=None, ge=0, le=1200)
+    llm_provider: Optional[str] = Field(default=None, description="Tercih edilen LLM motoru ('gemini' veya 'ollama')")
 
 
 class LabelDetail(BaseModel):
     karar: bool
     olasilik: float
     goruntu_adi: str
+    esik: Optional[float] = None
+
+
+class GuidelineCitationDetail(BaseModel):
+    kaynak_kodu: str
+    kaynak_adi: str
+    bolum: str
+    sayfa: str
+    icerik: str
+    karar_turu: str
+
+
+class EkYonlendirmeItem(BaseModel):
+    birim: str
+    durum: str = Field(default="onerilir", description="'onerilir' | 'izlem' | 'oncelikli_degil'")
+    oncelik: str = Field(default="Rutin", description="'Acil' | 'Öncelikli' | 'Rutin' | 'Şu Aşamada Gerekli Değil'")
+    tetikleyen_bulgu: str = ""
+    gerekce: str = ""
 
 
 class PredictionResponse(BaseModel):
@@ -250,6 +269,7 @@ class PredictionResponse(BaseModel):
     llm_aciklamasi: str
     llm_ozet: str
     llm_fallback_used: bool
+    llm_provider_used: str = Field(default="gemini", description="Açıklamayı üreten LLM motoru ('gemini' | 'ollama' | 'fallback')")
     model_versiyonu: str
     islem_suresi_ms: float
     audit_id: int
@@ -260,6 +280,25 @@ class PredictionResponse(BaseModel):
             "Türkiye Psoriasis Tedavi Kılavuzu 2025 (TDD/PSOKİD) ve "
             "EuroGuiDerm 2025 kaynaklarına dayalı."
         ),
+    )
+    kilavuz_detaylari: list[GuidelineCitationDetail] = Field(
+        default_factory=list,
+        description="Seçilen kılavuz atıflarının kaynak, bölüm, sayfa ve klinik dayanak özetleri.",
+    )
+    ek_yonlendirmeler: list[EkYonlendirmeItem] = Field(
+        default_factory=list,
+        description=(
+            "3 temel ML birimi (FTR, Aile Hekimliği, Sistemik Tedavi) dışında, "
+            "hekim notu ve komorbidite parametrelerine dayalı tamamlayıcı branş / konsültasyon önerileri."
+        ),
+    )
+    degerlendirme_tarihi: Optional[str] = Field(
+        default=None,
+        description="Değerlendirmenin gerçekleştirildiği UTC ISO-8601 zaman damgası.",
+    )
+    hekim_adi: Optional[str] = Field(
+        default=None,
+        description="Değerlendirmeyi gerçekleştiren hekim.",
     )
 
 
@@ -344,12 +383,12 @@ async def predict(
     X = predictor.pipeline.transform_single(feature_obj)
     shap_explanation = shap_explainer.explain_single(X, top_n=5)
 
-    # 3. LLM Açıklaması (2025 Kılavuz Atıflı)
-    llm_detayli, llm_ozet, is_fallback, kilavuz_atiflar = llm_explainer.explain(
+    # 3. LLM Açıklaması (2025 Kılavuz Atıflı & Dual-Engine + Ek Branş Önerileri)
+    explain_out = llm_explainer.explain(
         prediction,
         shap_explanation,
         hekim_notu=patient_input.hekim_notu,
-        # Hasta parametrelerini ilet — kılavuz atıf seçimi için
+        # Hasta parametrelerini ilet — kılavuz atıf seçimi ve ham klinik doğrulama için
         pasi=patient_input.pasi_skoru,
         bsa=patient_input.bsa,
         dlqi=patient_input.dlqi,
@@ -359,11 +398,30 @@ async def predict(
         sabah_turuklugu=patient_input.sabah_turuklugu_30dk,
         eklem_bulgulari=patient_input.eklem_bulgulari,
         sigara=patient_input.sigara,
+        psoriazis_tipi=patient_input.psoriazis_tipi,
+        yas=patient_input.yas,
+        cinsiyet=patient_input.cinsiyet,
+        hastalik_suresi_ay=patient_input.hastalik_suresi_ay,
+        onceki_sistemik_yanit=patient_input.onceki_sistemik_yanit,
+        provider=patient_input.llm_provider,
     )
+    if len(explain_out) == 6:
+        llm_detayli, llm_ozet, is_fallback, kilavuz_atiflar, provider_used, ek_yonlendirmeler = explain_out
+    else:
+        llm_detayli, llm_ozet, is_fallback, kilavuz_atiflar, provider_used = explain_out
+        ek_yonlendirmeler = []
+
+    from datetime import datetime, timezone
+    from llm.guidelines_kb import guidelines_kb
+
+    kilavuz_detaylari = guidelines_kb.resolve_citation_details_from_codes(kilavuz_atiflar)
+    evaluating_doctor = current_user.full_name or current_user.username
+    evaluated_at = datetime.now(timezone.utc)
+    evaluated_at_iso = evaluated_at.isoformat()
 
     elapsed_ms = (time.time() - start_time) * 1000
 
-    # 4. Audit Log (şifreli, anonim)
+    # 4. Audit Log (şifreli, Hibrit KVKK)
     audit_id = audit_logger.log(
         patient_dict=patient_input.model_dump(),
         prediction=prediction,
@@ -371,15 +429,27 @@ async def predict(
         llm_text=llm_detayli,
         llm_fallback_used=is_fallback,
         processing_time_ms=elapsed_ms,
+        llm_ozet=llm_ozet,
+        llm_provider_used=provider_used,
+        kilavuz_atiflar=kilavuz_atiflar,
+        hekim_adi=evaluating_doctor,
+        timestamp=evaluated_at,
+        ek_yonlendirmeler=ek_yonlendirmeler,
     )
 
     # Yanıt formatla
     tahmin = {}
     for label in LABEL_NAMES:
+        esik_val = (
+            round(float(prediction.thresholds[label]), 4)
+            if getattr(prediction, "thresholds", None) and label in prediction.thresholds
+            else None
+        )
         tahmin[label] = LabelDetail(
             karar=getattr(prediction.labels, label),
             olasilik=round(prediction.probabilities[label], 4),
             goruntu_adi=LABEL_DISPLAY_NAMES[label],
+            esik=esik_val,
         )
 
     return PredictionResponse(
@@ -394,10 +464,15 @@ async def predict(
         llm_aciklamasi=llm_detayli,
         llm_ozet=llm_ozet,
         llm_fallback_used=is_fallback,
+        llm_provider_used=provider_used,
         model_versiyonu=prediction.model_version,
         islem_suresi_ms=round(elapsed_ms, 2),
         audit_id=audit_id,
         kilavuz_atiflar=kilavuz_atiflar,
+        kilavuz_detaylari=kilavuz_detaylari,
+        ek_yonlendirmeler=ek_yonlendirmeler,
+        degerlendirme_tarihi=evaluated_at_iso,
+        hekim_adi=evaluating_doctor,
     )
 
 
@@ -454,8 +529,11 @@ async def get_audit_log_detail(
     """
     if audit_logger is None:
         raise HTTPException(status_code=503, detail="Audit logger hazır değil.")
-    
-    log_detail = audit_logger.get_log_by_id(log_id)
+
+    log_detail = audit_logger.get_log_by_id(
+        log_id,
+        thresholds=predictor.thresholds if predictor else None,
+    )
     if not log_detail:
         raise HTTPException(status_code=404, detail="Log kaydı bulunamadı.")
 
@@ -537,6 +615,10 @@ class GuidelineQueryRequest(BaseModel):
             "Preprocessor bağlam füzyonu ve QA prompt zenginleştirmesi için kullanılır. "
             "Opsiyonel — None ise stateless davranış (geriye dönük uyumlu)."
         ),
+    )
+    llm_provider: Optional[str] = Field(
+        default=None,
+        description="Tercih edilen LLM motoru: 'gemini' | 'ollama'. Boş ise varsayılan kullanılır.",
     )
 
 
@@ -656,6 +738,33 @@ async def guideline_query(
         retrieval=retrieval,
         islem_suresi_ms=retrieval_ms,
         gecmis=gecmis_dict_list,        # Sohbet geçmişi → prompt zenginleştirme
+        provider=body.llm_provider,     # Dual-engine seçimi
     )
 
     return qa_response.to_dict()
+
+
+@app.get(
+    "/llm/status",
+    summary="LLM motorlarının durum kontrolü",
+    tags=["Sistem"],
+)
+async def get_llm_status():
+    """Gemini ve yerel Ollama motorlarının durumunu döner."""
+    import asyncio
+    from llm.ollama_client import ollama_client
+    ollama_ok, ollama_msg, ollama_models = await asyncio.to_thread(ollama_client.check_health)
+    return {
+        "default_provider": getattr(settings, "llm_provider", "gemini"),
+        "gemini": {
+            "configured": bool(settings.gemini_api_key),
+            "model": getattr(settings, "llm_model", "gemini-3.1-flash-lite-preview"),
+        },
+        "ollama": {
+            "online": ollama_ok,
+            "host": ollama_client.base_url,
+            "model": ollama_client.model,
+            "available_models": ollama_models,
+            "status_message": ollama_msg,
+        },
+    }

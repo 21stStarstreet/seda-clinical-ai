@@ -24,8 +24,10 @@ public class PatientInputModel
     // ── v1.0 — Binary Alanlar ──────────────────────────────────────────────────
     [JsonPropertyName("tirnak_tutulumu")]
     public bool TirnakTutulumu { get; set; } = false;
+
     [JsonPropertyName("sabah_turuklugu_30dk")]
     public bool SabahTuruklugu30dk { get; set; } = false;
+
     [JsonPropertyName("sigara")]
     public bool Sigara { get; set; } = false;
 
@@ -45,7 +47,7 @@ public class PatientInputModel
     [JsonPropertyName("pasi_skoru")]
     public double? PasiSkoru { get; set; }
 
-    // ── v2.0 — Opsiyonel Alanlar (boş bırakılabilir) ──────────────────────────
+    // ── v2.0 — Opsiyonel Klinik Alanlar (boş bırakılabilir) ───────────────────
     [Range(0.0, 30.0, ErrorMessage = "DLQI 0–30 arasında olmalıdır.")]
     [JsonPropertyName("dlqi")]
     public double? Dlqi { get; set; }
@@ -58,11 +60,31 @@ public class PatientInputModel
     [JsonPropertyName("yas")]
     public int? Yas { get; set; }
 
+    [JsonPropertyName("cinsiyet")]
+    public string? Cinsiyet { get; set; }
+
+    [Range(0, 1200, ErrorMessage = "Hastalık süresi 0–1200 ay arasında olmalıdır.")]
+    [JsonPropertyName("hastalik_suresi_ay")]
+    public int? HastalikSuresiAy { get; set; }
+
+    [JsonPropertyName("eklem_bulgulari")]
+    public bool? EklemBulgulari { get; set; }
+
+    [JsonPropertyName("onceki_sistemik_yanit")]
+    public string? OncekiSistemikYanit { get; set; }
+
+    [StringLength(1000, ErrorMessage = "Hekim Notu en fazla 1000 karakter olabilir.")]
     [JsonPropertyName("hekim_notu")]
     public string? HekimNotu { get; set; }
 
     [JsonPropertyName("patient_tc_hash")]
     public string? PatientTcHash { get; set; }
+
+    [JsonPropertyName("llm_provider")]
+    public string LlmProvider { get; set; } = "gemini";
+
+    private static string? NormalizeEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>FastAPI'nin beklediği snake_case JSON formatına dönüştür.</summary>
     public Dictionary<string, object?> ToApiPayload() => new()
@@ -80,6 +102,11 @@ public class PatientInputModel
         ["dlqi"]                  = Dlqi,
         ["bsa"]                   = Bsa,
         ["yas"]                   = Yas,
-        ["hekim_notu"]            = HekimNotu,
+        ["cinsiyet"]              = NormalizeEmpty(Cinsiyet),
+        ["hastalik_suresi_ay"]    = HastalikSuresiAy,
+        ["eklem_bulgulari"]       = EklemBulgulari,
+        ["onceki_sistemik_yanit"] = NormalizeEmpty(OncekiSistemikYanit),
+        ["hekim_notu"]            = NormalizeEmpty(HekimNotu),
+        ["llm_provider"]          = LlmProvider,
     };
 }

@@ -78,6 +78,7 @@ class Token(BaseModel):
 class TokenData(BaseModel):
     username: Optional[str] = None
     role: Optional[str] = None
+    full_name: Optional[str] = None
 
 
 # ─── Yardımcı Fonksiyonlar ─────────────────────────────────────────────────────
@@ -151,9 +152,13 @@ def verify_token(token: str) -> TokenData:
         payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
         username: str = payload.get("sub")
         role: str = payload.get("role", "doktor")
+        full_name: Optional[str] = payload.get("name")
         if username is None:
             raise credentials_exception
-        return TokenData(username=username, role=role)
+        if not full_name:
+            user = get_user(username)
+            full_name = user.get("full_name", username) if user else username
+        return TokenData(username=username, role=role, full_name=full_name)
     except JWTError:
         raise credentials_exception
 

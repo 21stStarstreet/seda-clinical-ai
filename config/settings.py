@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # ─── LLM ──────────────────────────────────────────────────────
     gemini_api_key: str = Field(default="", description="Gemini API anahtarı")
     llm_model: str = Field(default="gemini-3.1-flash-lite-preview", description="Gemini LLM model adı")
+    llm_provider: str = Field(default="gemini", description="Varsayılan LLM sağlayıcısı: 'gemini' | 'ollama'")
+    ollama_base_url: str = Field(default="http://10.69.0.20:11434", description="Ollama API base URL")
+    ollama_model: str = Field(default="qwen2.5:7b-instruct", description="Ollama model adı")
+    ollama_timeout: float = Field(default=60.0, description="Ollama API timeout süresi (sn)")
     llm_enabled: bool = Field(default=True)
     llm_temperature: float = Field(default=0.1)
     llm_max_tokens: int = Field(default=4000)  # Detaylı epikriz (3 karar × paragraf) + özet için yeterli bütçe

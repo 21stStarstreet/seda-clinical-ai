@@ -18,6 +18,10 @@
             <div>
                 <div class="rag-title-row">
                     <h1 class="rag-main-title">Klinik Kılavuz Danışmanı</h1>
+                    <span class="llm-status-badge @GetOllamaStatusClass()" title="@GetOllamaTooltip()">
+                        <span class="llm-live-dot @GetOllamaStatusClass()"></span>
+                        <span>@GetOllamaStatusLabel()</span>
+                    </span>
                 </div>
                     <p class="rag-meta-sub">
                         Türkiye Psoriasis Tedavi Kılavuzu 2025 (PSOKİD) &nbsp;·&nbsp; EuroGuiDerm 2025 &nbsp;·&nbsp; 530 taranmış klinik bölüm
@@ -25,23 +29,46 @@
             </div>
         </div>
 
-        <!-- Kaynak Filtreleri -->
-        <div class="rag-filter-group">
-            <span class="rag-filter-label"><i class="ph ph-funnel"></i> Kılavuz:</span>
-            <div class="rag-segmented-track" id="ragSegmentedTrack">
-                <div class="rag-active-slider" id="ragActiveSlider"></div>
-                <button type="button" class="rag-pill-btn @(_kaynakFiltre == null ? "active" : "")"
-                        @onclick="() => SetKaynakFiltre(null)">
-                    <span class="rag-pill-label">Tümü</span>
-                </button>
-                <button type="button" class="rag-pill-btn @(_kaynakFiltre?.Contains("TR2025") == true ? "active" : "")"
-                        @onclick='() => SetKaynakFiltre(new List<string>{"TR2025"})'>
-                    <span class="rag-pill-label">🇹🇷 TR2025 (PSOKİD)</span>
-                </button>
-                <button type="button" class="rag-pill-btn @(_kaynakFiltre?.Contains("EG2025") == true ? "active" : "")"
-                        @onclick='() => SetKaynakFiltre(new List<string>{"EG2025"})'>
-                    <span class="rag-pill-label">🇪🇺 EuroGuiDerm</span>
-                </button>
+        <!-- Motor & Kaynak Filtreleri -->
+        <div class="rag-controls-wrap">
+            <!-- LLM Motoru Seçimi (Dual Engine) -->
+            <div class="rag-filter-group">
+                <span class="rag-filter-label" title="@GetOllamaTooltip()"><i class="ph ph-cpu"></i> Motor:</span>
+                <div class="rag-segmented-track" id="ragEngineTrack">
+                    <div class="rag-active-slider" id="ragEngineSlider"></div>
+                    <button type="button" class="rag-pill-btn @(_selectedLlmProvider == "gemini" ? "active" : "")"
+                            @onclick='() => SetLlmProvider("gemini")'>
+                        <span class="rag-pill-label">🌐 Gemini</span>
+                    </button>
+                    <button type="button" class="rag-pill-btn @(_selectedLlmProvider == "ollama" ? "active" : "")"
+                            @onclick='() => SetLlmProvider("ollama")'
+                            title="@GetOllamaTooltip()">
+                        <span class="rag-pill-label">
+                            🖥️ Qwen 2.5 (Lenovo)
+                            <span class="llm-live-dot @GetOllamaStatusClass()"></span>
+                        </span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Kaynak Filtreleri (En Sağa Yaslı) -->
+            <div class="rag-filter-group rag-guideline-filter">
+                <span class="rag-filter-label"><i class="ph ph-funnel"></i> Kılavuz:</span>
+                <div class="rag-segmented-track" id="ragSegmentedTrack">
+                    <div class="rag-active-slider" id="ragActiveSlider"></div>
+                    <button type="button" class="rag-pill-btn @(_kaynakFiltre == null ? "active" : "")"
+                            @onclick="() => SetKaynakFiltre(null)">
+                        <span class="rag-pill-label">Tümü</span>
+                    </button>
+                    <button type="button" class="rag-pill-btn @(_kaynakFiltre?.Contains("TR2025") == true ? "active" : "")"
+                            @onclick='() => SetKaynakFiltre(new List<string>{"TR2025"})'>
+                        <span class="rag-pill-label">🇹🇷 TR2025</span>
+                    </button>
+                    <button type="button" class="rag-pill-btn @(_kaynakFiltre?.Contains("EG2025") == true ? "active" : "")"
+                            @onclick='() => SetKaynakFiltre(new List<string>{"EG2025"})'>
+                        <span class="rag-pill-label">🇪🇺 EuroGuiDerm</span>
+                    </button>
+                </div>
             </div>
         </div>
     </header>
@@ -140,6 +167,18 @@
                                     <div class="rag-ai-brand">
                                         <span class="rag-ai-logo-tag">SEDA RAG</span>
                                         <span class="rag-ai-title">Kılavuz Referans Cevabı</span>
+                                        @if (msg.LlmProviderUsed == "ollama")
+                                        {
+                                            <span style="font-size:10px;font-weight:600;background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.3);padding:1px 6px;border-radius:10px;margin-left:4px;">
+                                                🖥️ Qwen 2.5
+                                            </span>
+                                        }
+                                        else if (msg.LlmProviderUsed == "gemini")
+                                        {
+                                            <span style="font-size:10px;font-weight:600;background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);padding:1px 6px;border-radius:10px;margin-left:4px;">
+                                                🌐 Gemini
+                                            </span>
+                                        }
                                     </div>
                                     @if (msg.IslemSuresiMs > 0)
                                     {
@@ -296,6 +335,9 @@
     private List<ChatMessage> _mesajlar = new();
     private ChatMessage? _secilenCevap;
     private List<string>? _kaynakFiltre = null;
+    private string _selectedLlmProvider = "gemini";
+    private LlmStatusResponse? _llmStatus;
+    private bool _statusChecked = false;
 
     private record HizliSoru(string Baslik, string Soru, string Icon);
 
@@ -309,6 +351,55 @@
         new("Kardiyovasküler Risk", "Psoriazis hastalarında metabolik sendrom ve LDL takibi nasıl yönetilmelidir?", "ph-duotone ph-heartbeat"),
     };
 
+    private async Task LoadLlmStatusAsync()
+    {
+        try
+        {
+            var status = await ApiService.GetLlmStatusAsync();
+            _llmStatus = status;
+        }
+        catch { }
+        finally
+        {
+            _statusChecked = true;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private string GetOllamaStatusClass()
+    {
+        if (!_statusChecked) return "checking";
+        return _llmStatus?.Ollama?.Online == true ? "online" : "offline";
+    }
+
+    private string GetOllamaStatusLabel()
+    {
+        if (!_statusChecked) return "Lenovo: Kontrol ediliyor…";
+        return _llmStatus?.Ollama?.Online == true ? "Lenovo Qwen: Çevrimiçi" : "Lenovo Qwen: Kapalı";
+    }
+
+    private string GetOllamaTooltip()
+    {
+        if (!_statusChecked) return "Lenovo GPU sunucu durumu kontrol ediliyor…";
+        var ollama = _llmStatus?.Ollama;
+        if (ollama is null) return "API bağlantısı sağlanamadı.";
+        return ollama.Online
+            ? $"Çevrimiçi ({ollama.Host} · Model: {ollama.Model})"
+            : $"Çevrimdışı ({ollama.StatusMessage ?? "Bağlantı yok"}). Seçilirse otomatik Gemini yedeğine geçer.";
+    }
+
+    private async Task SetLlmProvider(string provider)
+    {
+        if (_selectedLlmProvider == provider) return;
+        _selectedLlmProvider = provider;
+        StateHasChanged();
+        try
+        {
+            await JS.InvokeVoidAsync("updateSegmentedSlider", "ragEngineTrack", "ragEngineSlider");
+        }
+        catch { }
+    }
+
     private void SetKaynakFiltre(List<string>? filtre)
     {
         _kaynakFiltre = filtre;
@@ -319,8 +410,11 @@
     {
         if (firstRender)
         {
+            _ = LoadLlmStatusAsync();
+
             try
             {
+                await JS.InvokeVoidAsync("initSegmentedSlider", "ragEngineTrack", "ragEngineSlider");
                 await JS.InvokeVoidAsync("initSegmentedSlider", "ragSegmentedTrack", "ragActiveSlider");
             }
             catch { }
@@ -335,6 +429,7 @@
         {
             try
             {
+                await JS.InvokeVoidAsync("updateSegmentedSlider", "ragEngineTrack", "ragEngineSlider");
                 await JS.InvokeVoidAsync("updateSegmentedSlider", "ragSegmentedTrack", "ragActiveSlider");
             }
             catch { }
@@ -384,7 +479,7 @@
         var gecmis = DerleGecmis(_mesajlar, maxTur: 3, excludeLoadingAndError: true);
 
         // API çağrısı
-        var (result, error) = await ApiService.QueryGuidelineAsync(soru, _kaynakFiltre, gecmis);
+        var (result, error) = await ApiService.QueryGuidelineAsync(soru, _kaynakFiltre, gecmis, _selectedLlmProvider);
 
         // Yükleniyor balonunu kaldır
         _mesajlar.Remove(loadingMsg);
@@ -438,7 +533,8 @@
                     Role: "assistant",
                     Text: cevapMetni,
                     Sources: result.Kaynaklar,
-                    IslemSuresiMs: result.IslemSuresiMs
+                    IslemSuresiMs: result.IslemSuresiMs,
+                    LlmProviderUsed: result.LlmProviderUsed ?? _selectedLlmProvider
                 );
                 _mesajlar.Add(yeniMesaj);
 

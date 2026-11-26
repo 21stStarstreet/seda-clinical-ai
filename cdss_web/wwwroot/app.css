@@ -5758,3 +5758,363 @@ select.form-input {
     background: transparent;
 }
 
+/* ─── Dual-Engine LLM Selector & Canlı Durum Göstergesi ─────────────────────── */
+
+.rag-controls-wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-left: auto;
+    justify-content: flex-end;
+    max-width: 100%;
+}
+
+.rag-guideline-filter {
+    margin-left: auto;
+}
+
+.llm-engine-selector-box {
+    margin-bottom: 24px;
+    background: rgba(7, 13, 24, 0.5);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+[data-theme="light"] .llm-engine-selector-box {
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    border-top: 1.5px solid #FFFFFF;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.03), inset 0 1px 0 #FFFFFF;
+}
+
+.llm-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1px;
+    white-space: nowrap;
+}
+
+.llm-status-badge.online {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.30);
+    color: #34d399;
+}
+
+.llm-status-badge.offline {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.30);
+    color: #f87171;
+}
+
+.llm-status-badge.checking {
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #94a3b8;
+}
+
+[data-theme="light"] .llm-status-badge.online {
+    background: rgba(16, 185, 129, 0.10);
+    border: 1px solid rgba(16, 185, 129, 0.30);
+    color: #059669;
+}
+
+[data-theme="light"] .llm-status-badge.offline {
+    background: rgba(239, 68, 68, 0.08);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    color: #DC2626;
+}
+
+[data-theme="light"] .llm-status-badge.checking {
+    background: rgba(100, 116, 139, 0.08);
+    border: 1px solid rgba(100, 116, 139, 0.22);
+    color: #64748B;
+}
+
+.llm-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.llm-live-dot.online {
+    background: #10b981;
+    box-shadow: 0 0 7px rgba(16, 185, 129, 0.85);
+}
+
+.llm-live-dot.offline {
+    background: #ef4444;
+    box-shadow: 0 0 6px rgba(239, 68, 68, 0.65);
+}
+
+.llm-live-dot.checking {
+    background: #94a3b8;
+    opacity: 0.7;
+}
+
+/* ─── Ek Branş & Konsültasyon Önerileri (ML Dışı) ────────────────────────── */
+.ek-yonlendirmeler-container {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+.ek-yonlendirmeler-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 14px;
+}
+
+.ek-header-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.ek-header-title i {
+    color: #2dd4bf;
+    font-size: 16px;
+}
+
+.ek-badge-advisory {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(20, 184, 166, 0.14);
+    border: 1px solid rgba(20, 184, 166, 0.35);
+    color: #5eead4;
+    letter-spacing: 0.02em;
+}
+
+.ek-header-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+
+.ek-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+}
+
+.ek-decision-card {
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-left: 4px solid #14b8a6;
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.ek-decision-card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+.ek-decision-card.ek-card-urgent {
+    border-left-color: #ef4444;
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.09) 0%, rgba(15, 23, 42, 0.6) 100%);
+}
+
+.ek-decision-card.ek-card-watch {
+    border-left-color: #f59e0b;
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.6) 100%);
+}
+
+.ek-decision-card.ek-card-muted {
+    border-left-color: rgba(148, 163, 184, 0.45);
+    background: rgba(15, 23, 42, 0.38);
+    opacity: 0.9;
+}
+
+.ek-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.ek-branch-info {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ek-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    background: rgba(20, 184, 166, 0.14);
+    color: #5eead4;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.ek-card-urgent .ek-icon { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+.ek-card-watch .ek-icon  { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+.ek-card-muted .ek-icon  { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+
+.ek-branch-names {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.ek-branch-names h5 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #f1f5f9;
+}
+
+.ek-trigger {
+    font-size: 11.5px;
+    color: #94a3b8;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 5px;
+    line-height: 1.35;
+}
+
+.ek-trigger i {
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+
+.ek-badges-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+.ek-status-pill,
+.ek-priority-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.ek-pill-active { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+.ek-pill-urgent { background: rgba(239, 68, 68, 0.22);  color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+.ek-pill-watch  { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.38); }
+.ek-pill-muted  { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+
+.ek-prio-active { background: rgba(255, 255, 255, 0.07); color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.16); }
+.ek-prio-urgent { background: rgba(239, 68, 68, 0.12);   color: #fecaca; border: 1px solid rgba(239, 68, 68, 0.35); }
+.ek-prio-watch  { background: rgba(245, 158, 11, 0.12);  color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.3); }
+.ek-prio-muted  { background: rgba(148, 163, 184, 0.10); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2); }
+
+.ek-card-body {
+    font-size: 13px;
+    line-height: 1.65;
+    color: #e2e8f0;
+}
+
+/* Light theme overrides for Ek Branş kartları */
+[data-theme="light"] .ek-header-title i {
+    color: #0D9488;
+}
+
+[data-theme="light"] .ek-badge-advisory {
+    background: #F0FDFA;
+    border-color: #99F6E4;
+    color: #0F766E;
+}
+
+[data-theme="light"] .ek-decision-card {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-left: 4px solid #0D9488;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .ek-decision-card.ek-card-urgent {
+    border-left-color: #DC2626;
+    background: linear-gradient(135deg, #FEF2F2 0%, #FFFFFF 100%);
+}
+
+[data-theme="light"] .ek-decision-card.ek-card-watch {
+    border-left-color: #D97706;
+    background: linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 100%);
+}
+
+[data-theme="light"] .ek-decision-card.ek-card-muted {
+    border-left-color: #94A3B8;
+    background: #F8FAFC;
+}
+
+[data-theme="light"] .ek-branch-names h5 {
+    color: #0F172A;
+}
+
+[data-theme="light"] .ek-trigger {
+    color: #475569;
+}
+
+[data-theme="light"] .ek-card-body {
+    color: #1E293B;
+}
+
+[data-theme="light"] .ek-icon {
+    background: #CCFBF1;
+    color: #0F766E;
+}
+
+[data-theme="light"] .ek-card-urgent .ek-icon { background: #FEE2E2; color: #DC2626; }
+[data-theme="light"] .ek-card-watch .ek-icon  { background: #FEF3C7; color: #B45309; }
+[data-theme="light"] .ek-card-muted .ek-icon  { background: #E2E8F0; color: #475569; }
+
+[data-theme="light"] .ek-pill-active { background: #CCFBF1; color: #0F766E; border-color: #5EEAD4; }
+[data-theme="light"] .ek-pill-urgent { background: #FEE2E2; color: #B91C1C; border-color: #FCA5A5; }
+[data-theme="light"] .ek-pill-watch  { background: #FEF3C7; color: #B45309; border-color: #FCD34D; }
+[data-theme="light"] .ek-pill-muted  { background: #E2E8F0; color: #475569; border-color: #CBD5E1; }
+
+[data-theme="light"] .ek-prio-active,
+[data-theme="light"] .ek-prio-urgent,
+[data-theme="light"] .ek-prio-watch,
+[data-theme="light"] .ek-prio-muted {
+    background: #FFFFFF;
+    color: #334155;
+    border-color: #CBD5E1;
+}
+
+
+

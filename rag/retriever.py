@@ -102,60 +102,88 @@ class Retriever:
 
         # 1. Çift Dilli Zenginleştirilmiş Vektör Sorgusu
         expanded_query = expand_query_bilingual(query)
-        query_vec = self._embedder.embed_query(expanded_query)
-
-        # 2. Dense (Vektör) Arama — Genişletilmiş aday havuzu (top_k * 3)
         candidate_count = max(top_k * 3, 15)
-        dense_hits = self._store.query(
-            query_embedding=query_vec,
-            top_k=candidate_count,
-            source_filter=source_filter,
-        )
 
-        if not dense_hits:
-            return RetrievalResponse(query=query, hits=[], found=False)
+        dense_hits: list[dict] = []
+        dense_available = False
+        min_dist = 0.25
 
-        # Minimum distance kontrolü (tüm adaylar eşiğin çok üzerindeyse ilgisiz soru)
-        min_dist = min([h["distance"] for h in dense_hits]) if dense_hits else 2.0
-        if min_dist > MAX_DISTANCE_THRESHOLD:
-            # Hibrit arama aktifse BM25 leksikal kontrolü yap (klinik anahtar kelime var mı?)
-            bm25_matches = (
-                self._bm25_engine.search(
-                    query=query,
-                    top_k=3,
-                    source_filter=source_filter,
-                )
-                if use_hybrid
-                else []
+        try:
+            query_vec = self._embedder.embed_query(expanded_query)
+            # 2. Dense (Vektör) Arama — Genişletilmiş aday havuzu (top_k * 3)
+            dense_hits = self._store.query(
+                query_embedding=query_vec,
+                top_k=candidate_count,
+                source_filter=source_filter,
             )
-            # Eğer BM25 de hiçbir şey bulamadıysa veya dense mesafe aşırı uzaksa (> 0.45) ilgisiz kabul et
-            if not bm25_matches or min_dist > 0.45:
+            dense_available = True
+        except Exception as exc:
+            logger.warning(
+                "[Retriever] Gemini embedding erişilemedi (%s). "
+                "%%100 çevrimdışı yerel BM25 aramasına geçiliyor...",
+                exc,
+            )
+
+        if dense_available:
+            if not dense_hits:
+                return RetrievalResponse(query=query, hits=[], found=False)
+
+            # Minimum distance kontrolü (tüm adaylar eşiğin çok üzerindeyse ilgisiz soru)
+            min_dist = min(h["distance"] for h in dense_hits)
+            if min_dist > MAX_DISTANCE_THRESHOLD:
+                # Hibrit arama aktifse BM25 leksikal kontrolü yap (klinik anahtar kelime var mı?)
+                bm25_matches = (
+                    self._bm25_engine.search(
+                        query=query,
+                        top_k=3,
+                        source_filter=source_filter,
+                    )
+                    if use_hybrid
+                    else []
+                )
+                # Eğer BM25 de hiçbir şey bulamadıysa veya dense mesafe aşırı uzaksa (> 0.45) ilgisiz kabul et
+                if not bm25_matches or min_dist > 0.45:
+                    logger.info(
+                        "[Retriever] Min mesafe %.3f > eşik %.3f ve leksikal eşleşme yetersiz → found=False",
+                        min_dist,
+                        MAX_DISTANCE_THRESHOLD,
+                    )
+                    return RetrievalResponse(query=query, hits=[], found=False)
                 logger.info(
-                    "[Retriever] Min mesafe %.3f > eşik %.3f ve leksikal eşleşme yetersiz → found=False",
+                    "[Retriever] Min mesafe %.3f > eşik %.3f ancak güçlü BM25 eşleşmesi mevcut → hibrit hatta devam ediliyor",
                     min_dist,
                     MAX_DISTANCE_THRESHOLD,
                 )
-                return RetrievalResponse(query=query, hits=[], found=False)
-            logger.info(
-                "[Retriever] Min mesafe %.3f > eşik %.3f ancak güçlü BM25 eşleşmesi mevcut → hibrit hatta devam ediliyor",
-                min_dist,
-                MAX_DISTANCE_THRESHOLD,
-            )
 
-        # 3. Lexical (Okapi BM25) Arama
-        if use_hybrid:
+            # 3. Lexical (Okapi BM25) Arama + RRF Füzyonu
+            if use_hybrid:
+                bm25_hits = self._bm25_engine.search(
+                    query=query,
+                    top_k=candidate_count,
+                    source_filter=source_filter,
+                    use_expansion=True,
+                )
+                # RRF Füzyonu (Dense ağırlık=1.0, BM25 ağırlık=0.8)
+                fused_candidates = reciprocal_rank_fusion(
+                    ranked_lists=[(dense_hits, 1.0), (bm25_hits, 0.8)]
+                )
+            else:
+                fused_candidates = dense_hits
+        else:
+            # 3-Fallback. Çevrimdışı Saf Okapi BM25 Modu (Sıfır internet / API bağımlılığı)
             bm25_hits = self._bm25_engine.search(
                 query=query,
                 top_k=candidate_count,
                 source_filter=source_filter,
                 use_expansion=True,
             )
-            # RRF Füzyonu (Dense ağırlık=1.0, BM25 ağırlık=0.8)
+            if not bm25_hits:
+                logger.info("[Retriever] Çevrimdışı BM25 aramasında eşleşme bulunamadı → found=False")
+                return RetrievalResponse(query=query, hits=[], found=False)
+
             fused_candidates = reciprocal_rank_fusion(
-                ranked_lists=[(dense_hits, 1.0), (bm25_hits, 0.8)]
+                ranked_lists=[(bm25_hits, 1.0)]
             )
-        else:
-            fused_candidates = dense_hits
 
         # 4. Kaynak Başına Kota ve Sayfa Çeşitliliği
         if use_source_quota:

@@ -15,7 +15,8 @@ public record ConversationTurn(
 public record GuidelineQueryRequest(
     [property: JsonPropertyName("soru")]           string Soru,
     [property: JsonPropertyName("kaynak_filtre")]  List<string>? KaynakFiltre = null,
-    [property: JsonPropertyName("gecmis")]         List<ConversationTurn>? Gecmis = null
+    [property: JsonPropertyName("gecmis")]         List<ConversationTurn>? Gecmis = null,
+    [property: JsonPropertyName("llm_provider")]   string? LlmProvider = null
 );
 
 // ─── Yanıt ───────────────────────────────────────────────────────────────────
@@ -26,7 +27,8 @@ public record GuidelineQueryResponse(
     [property: JsonPropertyName("bulunamadi")]          bool Bulunamadi,
     [property: JsonPropertyName("fallback_kullanildi")] bool FallbackKullanildi,
     [property: JsonPropertyName("islem_suresi_ms")]     double IslemSuresiMs,
-    [property: JsonPropertyName("klinik_degil")]        bool KlinikDegil = false
+    [property: JsonPropertyName("klinik_degil")]        bool KlinikDegil = false,
+    [property: JsonPropertyName("llm_provider_used")]   string? LlmProviderUsed = null
 );
 
 public record GuidelineSource(
@@ -46,5 +48,6 @@ public record ChatMessage(
     bool IsError = false,
     bool IsLoading = false,
     double IslemSuresiMs = 0,
-    bool IsKlinikDegil = false   // Klinik dışı girdi yönlendirme balonu
+    bool IsKlinikDegil = false,   // Klinik dışı girdi yönlendirme balonu
+    string? LlmProviderUsed = null
 );

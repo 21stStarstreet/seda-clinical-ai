@@ -22,6 +22,7 @@ import google.generativeai as genai
 from rag.config import QA_MODEL, QA_MODEL_FALLBACKS, QA_TEMPERATURE, QA_MAX_OUTPUT_TOKENS, QA_TIMEOUT_SEC
 from rag.retriever import RetrievalResponse, RetrievalResult
 from config.settings import settings
+from llm.ollama_client import ollama_client, OllamaClient
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ class QAResponse:
     bulunamadi: bool = False
     fallback_kullanildi: bool = False
     islem_suresi_ms: float = 0.0
+    llm_provider_used: str = "gemini"
 
     def to_dict(self) -> dict:
         return {
@@ -146,6 +148,7 @@ class QAResponse:
             "bulunamadi": self.bulunamadi,
             "fallback_kullanildi": self.fallback_kullanildi,
             "islem_suresi_ms": round(self.islem_suresi_ms, 1),
+            "llm_provider_used": self.llm_provider_used,
         }
 
 
@@ -153,27 +156,32 @@ class QAResponse:
 
 class QAEngine:
     """
-    Bağlam + Soru → Gemini → Yapılandırılmış Klinik Cevap.
-
-    Model Fallback Zinciri:
-        429/hata durumunda QA_MODEL → QA_MODEL_FALLBACKS[0] → ... sırasıyla denenir.
-        Her model ayrı kota havuzuna sahiptir; bu sayede tek modelin kotası dolduğunda
-        sistem durmaz ve bir sonraki modelden yanıt almaya devam eder.
+    Bağlam + Soru → LLM → Yapılandırılmış Klinik Cevap.
+    Dual-Engine Destekli:
+        1. Google Gemini (Bulut)
+        2. Yerel Ollama / Qwen 2.5 (Lenovo RTX A2000)
     """
 
-    def __init__(self) -> None:
+    def __init__(self, ollama_client_instance: Optional[OllamaClient] = None) -> None:
+        self.ollama_client = ollama_client_instance or ollama_client
         api_key = settings.gemini_api_key
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY ayarlanmamış.")
-        genai.configure(api_key=api_key)
+        self.gemini_ready = False
+        if api_key:
+            try:
+                genai.configure(api_key=api_key)
+                self.gemini_ready = True
+            except Exception as e:
+                logger.warning("[QAEngine] Gemini konfigürasyon hatası: %s", e)
 
         # Tüm model listesi: birincil + fallback'ler
         self._model_names: list[str] = [QA_MODEL] + list(QA_MODEL_FALLBACKS)
         # Her model adı için GenerativeModel nesnesi (lazy init — ilk kullanımda oluşturulur)
         self._models: dict[str, genai.GenerativeModel] = {}
         logger.info(
-            "[QAEngine] Hazır. Model zinciri: %s",
+            "[QAEngine] Hazır. Gemini: %s | Yerel Ollama: %s (%s)",
             " → ".join(self._model_names),
+            self.ollama_client.model,
+            self.ollama_client.base_url,
         )
 
     def _get_model(self, model_name: str) -> genai.GenerativeModel:
@@ -191,29 +199,113 @@ class QAEngine:
             logger.debug("[QAEngine] Model nesnesi oluşturuldu: %s", model_name)
         return self._models[model_name]
 
+    def _parse_raw_qa_response(
+        self,
+        raw: str,
+        soru: str,
+        retrieval: RetrievalResponse,
+        elapsed: float,
+        provider_used: str = "gemini",
+    ) -> QAResponse:
+        """LLM çıktısını ayrıştırıp yapılandırılmış QAResponse üretir."""
+        clean_raw = raw.strip()
+        if "```" in clean_raw:
+            block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", clean_raw, re.DOTALL)
+            if block_match:
+                clean_raw = block_match.group(1)
+            else:
+                parts = clean_raw.split("```")
+                for part in parts:
+                    part = part.strip()
+                    if part.startswith("json"):
+                        part = part[4:].strip()
+                    if part.startswith("{") and part.endswith("}"):
+                        clean_raw = part
+                        break
+
+        parsed = None
+        try:
+            parsed = json.loads(clean_raw, strict=False)
+        except Exception as json_err:
+            logger.warning("[QAEngine] JSON parse uyarısı: %s. Akıllı kurtarma yapılıyor...", json_err)
+            recovered_cevap = ""
+            cevap_match = re.search(
+                r'"cevap"\s*:\s*"(.*?)(?:"\s*,\s*"(?:kaynaklar|bulunamadi)|\s*"\s*\}|\Z)',
+                clean_raw,
+                re.DOTALL
+            )
+            if cevap_match:
+                extracted = cevap_match.group(1).rstrip()
+                if extracted.endswith('"'):
+                    extracted = extracted[:-1]
+                recovered_cevap = _safe_unescape_json_string(extracted).strip()
+
+            kaynaklar_list = []
+            kaynaklar_match = re.search(r'"kaynaklar"\s*:\s*(\[.*?\])', clean_raw, re.DOTALL)
+            if kaynaklar_match:
+                try:
+                    kaynaklar_list = json.loads(kaynaklar_match.group(1), strict=False)
+                except Exception:
+                    pass
+
+            if recovered_cevap:
+                parsed = {
+                    "cevap": recovered_cevap,
+                    "kaynaklar": kaynaklar_list,
+                    "bulunamadi": False,
+                }
+            else:
+                clean_text = clean_raw.replace("```json", "").replace("```", "").strip()
+                parsed = {
+                    "cevap": clean_text,
+                    "kaynaklar": kaynaklar_list,
+                    "bulunamadi": False,
+                }
+
+        kaynaklar_raw = parsed.get("kaynaklar", []) if parsed else []
+        if kaynaklar_raw:
+            kaynaklar = [
+                SourceReference(
+                    kaynak_kodu=s.get("kaynak_kodu", ""),
+                    display_source=s.get("display_source", ""),
+                    sayfa=s.get("sayfa", 0),
+                    bolum=s.get("bolum", ""),
+                    alinti=s.get("alinti", ""),
+                )
+                for s in kaynaklar_raw
+            ]
+        else:
+            kaynaklar = [
+                SourceReference(
+                    kaynak_kodu=h.source_code,
+                    display_source=h.display_source,
+                    sayfa=h.doc_page,
+                    bolum=h.heading or "Klinik Kılavuz Bölümü",
+                    alinti=h.text[:120].strip() + "...",
+                )
+                for h in retrieval.hits[:3]
+            ]
+
+        return QAResponse(
+            soru=soru,
+            cevap=((parsed.get("cevap") if parsed else "") or "").strip(),
+            kaynaklar=kaynaklar,
+            bulunamadi=parsed.get("bulunamadi", False) if parsed else False,
+            fallback_kullanildi=False,
+            islem_suresi_ms=elapsed,
+            llm_provider_used=provider_used,
+        )
+
     def answer(
         self,
         soru: str,
         retrieval: RetrievalResponse,
         islem_suresi_ms: float = 0.0,
         gecmis: Optional[list[dict]] = None,
+        provider: Optional[str] = None,
     ) -> QAResponse:
         """
-        Retrieval sonuçlarını + soruyu Gemini'ye gönder, cevabı parse et.
-
-        Model Fallback Zinciri:
-            Birincil model 429 verirse bir sonraki modele geçilir.
-            Tüm modeller başarısız olursa _fallback() tetiklenir.
-
-        Args:
-            soru: Hekimin sorusu (orijinal, preprocessor değiştirmez).
-            retrieval: Retriever'dan gelen sonuçlar.
-            islem_suresi_ms: Toplam işlem süresini doldurmak için.
-            gecmis: Son Q/A çiftleri listesi. Her öğe {"soru": str, "cevap": str}.
-                    Opsiyonel — None ise stateless davranış (mevcut gibi).
-
-        Returns:
-            QAResponse — cevap, kaynaklar, bulunamadı bayrağı.
+        Retrieval sonuçlarını + soruyu seçilen LLM motoruna gönder, cevabı parse et.
         """
         import time
         t0 = time.time()
@@ -227,184 +319,70 @@ class QAEngine:
                 islem_suresi_ms=islem_suresi_ms,
             )
 
-        # Kullanıcı promptunu oluştur (sohbet geçmişi varsa enjekte edilir)
         prompt = self._build_prompt(soru, retrieval, gecmis=gecmis)
+        target_provider = (provider or getattr(settings, "llm_provider", "gemini")).lower()
 
-        raw = ""
-        last_exc: Optional[Exception] = None
-
-        # ─── Model Fallback Zinciri ──────────────────────────────────────────
-        # Birincil model → fallback_1 → fallback_2 → ... sırasıyla dene.
-        # 429 (kota doldu) durumunda bir sonraki modele geç.
-        # Diğer hatalar (4xx, 5xx dışı) → aynı modelde bir kez daha dene sonra geç.
-        for model_name in self._model_names:
-            model = self._get_model(model_name)
+        # ─── 1. Tercih Yerel Ollama ise ──────────────────────────────────────
+        if target_provider == "ollama":
             try:
-                response = model.generate_content(
-                    prompt,
-                    request_options={"timeout": QA_TIMEOUT_SEC},
+                logger.info("[QAEngine] Yerel Ollama (%s @ %s) çağrılıyor...", self.ollama_client.model, self.ollama_client.base_url)
+                raw = self.ollama_client.generate(
+                    prompt=prompt,
+                    system=_SYSTEM_PROMPT,
+                    format="json",
+                    temperature=QA_TEMPERATURE,
+                    max_tokens=QA_MAX_OUTPUT_TOKENS,
                 )
-                finish_reason = "UNKNOWN"
-                if hasattr(response, "candidates") and response.candidates:
-                    cand = response.candidates[0]
-                    fr = getattr(cand, "finish_reason", None)
-                    if fr is not None:
-                        finish_reason = getattr(fr, "name", str(fr))
-                elif not getattr(response, "candidates", None):
-                    finish_reason = "EMPTY_CANDIDATES"
+                if raw:
+                    elapsed = (time.time() - t0) * 1000 + islem_suresi_ms
+                    return self._parse_raw_qa_response(raw, soru, retrieval, elapsed, provider_used="ollama")
+            except Exception as e:
+                logger.warning("[QAEngine] Yerel Ollama çağrısı başarısız: %s. Gemini deneniyor...", e)
 
+        # ─── 2. Google Gemini Zinciri ─────────────────────────────────────────
+        if self.gemini_ready and self._model_names:
+            raw = ""
+            last_exc: Optional[Exception] = None
+            for model_name in self._model_names:
+                model = self._get_model(model_name)
                 try:
-                    raw = (response.text or "").strip()
-                except Exception as text_err:
-                    raw = ""
-                    if finish_reason == "UNKNOWN":
-                        finish_reason = f"TEXT_UNAVAILABLE: {text_err}"
-
-                if not raw or "SAFETY" in finish_reason or "OTHER" in finish_reason or finish_reason == "EMPTY_CANDIDATES":
-                    logger.warning(
-                        "[QAEngine] Boş/engelli yanıt — soru: '%s' finish_reason: '%s'",
-                        soru, finish_reason
+                    response = model.generate_content(
+                        prompt,
+                        request_options={"timeout": QA_TIMEOUT_SEC},
                     )
-                    return self._fallback(soru, retrieval, islem_suresi_ms)
-
-                logger.info("[QAEngine] Yanıt alındı (model: %s, %d karakter)", model_name, len(raw))
-                last_exc = None
-                break  # Başarılı → döngüden çık
-            except Exception as ex:
-                last_exc = ex
-                err_str = str(ex).lower()
-                is_quota = "429" in err_str or "quota" in err_str or "exhausted" in err_str
-                is_unavailable = "503" in err_str or "unavailable" in err_str or "demand" in err_str
-                is_timeout = "timeout" in err_str or "deadline" in err_str or "504" in err_str
-
-                reason = (
-                    "Kota/429" if is_quota else
-                    "Yoğunluk/503" if is_unavailable else
-                    "Zaman Aşımı/Timeout" if is_timeout else
-                    "Model Hatası"
-                )
-                logger.warning(
-                    "[QAEngine] %s (%s): %s. Bir sonraki modele geçiliyor...",
-                    reason, model_name, ex,
-                )
-                continue
-
-        # Tüm modeller başarısız oldu
-        if last_exc is not None:
-            logger.error("[QAEngine] Tüm modeller başarısız. Son hata: %s", last_exc)
-            return self._fallback(soru, retrieval, islem_suresi_ms)
-
-        if not raw:
-            return self._fallback(soru, retrieval, islem_suresi_ms)
-
-        try:
-            parsed = None
-
-            # 1. Markdown kod bloklarını temizle (```json ... ``` veya ``` ... ```)
-            clean_raw = raw
-            if "```" in clean_raw:
-                block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", clean_raw, re.DOTALL)
-                if block_match:
-                    clean_raw = block_match.group(1)
-                else:
-                    parts = clean_raw.split("```")
-                    for part in parts:
-                        part = part.strip()
-                        if part.startswith("json"):
-                            part = part[4:].strip()
-                        if part.startswith("{") and part.endswith("}"):
-                            clean_raw = part
-                            break
-
-            # 2. Standart JSON parse dene
-            try:
-                # strict=False satır sonu ve kontrol karakterlerini JSON string içinde kabul eder
-                parsed = json.loads(clean_raw, strict=False)
-            except Exception as json_err:
-                logger.warning("[QAEngine] JSON parse uyarısı: %s. Akıllı kurtarma yapılıyor...", json_err)
-
-                # 3. Akıllı Kurtarma (Multi-Strategy Extraction):
-                # İç tırnaklar veya kesilmeler olsa bile "cevap" ve "kaynaklar" bloklarını güvenle ayıkla
-                recovered_cevap = ""
-                cevap_match = re.search(
-                    r'"cevap"\s*:\s*"(.*?)(?:"\s*,\s*"(?:kaynaklar|bulunamadi)|\s*"\s*\}|\Z)',
-                    clean_raw,
-                    re.DOTALL
-                )
-
-                if cevap_match:
-                    extracted = cevap_match.group(1).rstrip()
-                    # Eğer sonundaki kapanış tırnağı ve parantez kalmışsa temizle
-                    if extracted.endswith('"'):
-                        extracted = extracted[:-1]
-                    recovered_cevap = _safe_unescape_json_string(extracted).strip()
-
-                kaynaklar_list = []
-                kaynaklar_match = re.search(r'"kaynaklar"\s*:\s*(\[.*?\])', clean_raw, re.DOTALL)
-                if kaynaklar_match:
                     try:
-                        kaynaklar_list = json.loads(kaynaklar_match.group(1), strict=False)
+                        raw = (response.text or "").strip()
                     except Exception:
-                        pass
+                        raw = ""
 
-                if recovered_cevap:
-                    parsed = {
-                        "cevap": recovered_cevap,
-                        "kaynaklar": kaynaklar_list,
-                        "bulunamadi": False,
-                    }
-                else:
-                    # Düz metin olarak gelmişse doğrudan al
-                    clean_text = clean_raw.replace("```json", "").replace("```", "").strip()
-                    parsed = {
-                        "cevap": clean_text,
-                        "kaynaklar": kaynaklar_list,
-                        "bulunamadi": False,
-                    }
+                    if raw:
+                        elapsed = (time.time() - t0) * 1000 + islem_suresi_ms
+                        logger.info("[QAEngine] Gemini yanıtı alındı (%s, %d karakter)", model_name, len(raw))
+                        return self._parse_raw_qa_response(raw, soru, retrieval, elapsed, provider_used="gemini")
+                except Exception as ex:
+                    last_exc = ex
+                    logger.warning("[QAEngine] Gemini %s hatası: %s. Sıradaki model...", model_name, ex)
+                    continue
 
-            elapsed = (time.time() - t0) * 1000 + islem_suresi_ms
+        # ─── 3. Gemini başarısız olduysa ve Ollama henüz denenmediyse ──────────
+        if target_provider != "ollama":
+            try:
+                logger.info("[QAEngine] Gemini başarısız oldu, yerel Ollama yedek olarak deneniyor...")
+                raw = self.ollama_client.generate(
+                    prompt=prompt,
+                    system=_SYSTEM_PROMPT,
+                    format="json",
+                    temperature=QA_TEMPERATURE,
+                    max_tokens=QA_MAX_OUTPUT_TOKENS,
+                )
+                if raw:
+                    elapsed = (time.time() - t0) * 1000 + islem_suresi_ms
+                    return self._parse_raw_qa_response(raw, soru, retrieval, elapsed, provider_used="ollama")
+            except Exception as e:
+                logger.warning("[QAEngine] Yedek Ollama da başarısız: %s", e)
 
-            # Kaynakları çıkar (eğer model kaynak listesi üretmediyse retrieval'dan otomatik tamamla)
-            kaynaklar_raw = parsed.get("kaynaklar", [])
-            if kaynaklar_raw:
-                kaynaklar = [
-                    SourceReference(
-                        kaynak_kodu=s.get("kaynak_kodu", ""),
-                        display_source=s.get("display_source", ""),
-                        sayfa=s.get("sayfa", 0),
-                        bolum=s.get("bolum", ""),
-                        alinti=s.get("alinti", ""),
-                    )
-                    for s in kaynaklar_raw
-                ]
-            else:
-                # Retrieval hit'lerinden zengin kaynak referansı oluştur
-                kaynaklar = [
-                    SourceReference(
-                        kaynak_kodu=h.source_code,
-                        display_source=h.display_source,
-                        sayfa=h.doc_page,
-                        bolum=h.heading or "Klinik Kılavuz Bölümü",
-                        alinti=h.text[:120].strip() + "...",
-                    )
-                    for h in retrieval.hits[:3]
-                ]
-
-            return QAResponse(
-                soru=soru,
-                cevap=(parsed.get("cevap") or "").strip(),
-                kaynaklar=kaynaklar,
-                bulunamadi=parsed.get("bulunamadi", False),
-                fallback_kullanildi=False,
-                islem_suresi_ms=elapsed,
-            )
-
-        except json.JSONDecodeError as exc:
-            logger.error("[QAEngine] JSON parse hatası: %s\nRaw: %s", exc, raw[:200])
-            return self._fallback(soru, retrieval, islem_suresi_ms)
-        except Exception as exc:
-            logger.error("[QAEngine] Beklenmeyen hata: %s", exc)
-            return self._fallback(soru, retrieval, islem_suresi_ms)
+        # ─── 4. Tümü başarısız → Güvenli Fallback ──────────────────────────────
+        return self._fallback(soru, retrieval, islem_suresi_ms)
 
     def _build_prompt(
         self,

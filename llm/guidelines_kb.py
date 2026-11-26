@@ -357,6 +357,11 @@ class GuidelinesKnowledgeBase:
                     a for a in self._atiflar
                     if a.karar_turu == "sistemik_tedavi" and "pasi" in a.tetikleyici_kosul.lower()
                 )
+            if bsa is not None and bsa > 10:
+                secilen.extend(
+                    a for a in self._atiflar
+                    if a.karar_turu == "sistemik_tedavi" and "bsa" in a.tetikleyici_kosul.lower()
+                )
             if dlqi is not None and dlqi > 10:
                 secilen.extend(
                     a for a in self._atiflar
@@ -399,11 +404,11 @@ class GuidelinesKnowledgeBase:
                     a for a in self._atiflar if a.karar_turu == "aile_hekimligi"
                 )
 
-        # Tekrarları kaldır — sıra koruyarak
+        # Tekrarları kaldır — sıra koruyarak (kaynak + bölüm + sayfa: aynı sayfadaki farklı tablolar ezilmesin)
         goruldu: set[str] = set()
         tekillestirilmis: list[ClinicalCitation] = []
         for atif in secilen:
-            anahtar = f"{atif.kaynak_kodu}-{atif.sayfa}"
+            anahtar = f"{atif.kaynak_kodu}-{atif.bolum}-{atif.sayfa}"
             if anahtar not in goruldu:
                 goruldu.add(anahtar)
                 tekillestirilmis.append(atif)
@@ -477,6 +482,49 @@ class GuidelinesKnowledgeBase:
             f"{a.kaynak_kodu} — {a.bolum} (s.{a.sayfa})"
             for a in citations
         ]
+
+    def format_citation_details_for_api(self, citations: list[ClinicalCitation]) -> list[dict[str, str]]:
+        """
+        PDF ve detay görünümü için her atfın kaynak, bölüm, sayfa ve
+        özgün klinik dayanak içeriğini yapılandırılmış sözlük listesi olarak döner.
+        """
+        return [
+            {
+                "kaynak_kodu": a.kaynak_kodu,
+                "kaynak_adi": a.kaynak_adi,
+                "bolum": a.bolum,
+                "sayfa": a.sayfa,
+                "icerik": a.icerik,
+                "karar_turu": a.karar_turu,
+            }
+            for a in citations
+        ]
+
+    def resolve_citation_details_from_codes(self, citation_strings: list[str]) -> list[dict[str, str]]:
+        """
+        Saklanmış '{kaynak_kodu} — {bolum} (s.{sayfa})' string listesini
+        bilgi tabanındaki tam ClinicalCitation ayrıntılarına çözümler.
+        """
+        if not citation_strings:
+            return []
+
+        index_by_label = {
+            f"{a.kaynak_kodu} — {a.bolum} (s.{a.sayfa})": a
+            for a in self._atiflar
+        }
+        details: list[dict[str, str]] = []
+        for label in citation_strings:
+            matched = index_by_label.get(label)
+            if matched is not None:
+                details.append({
+                    "kaynak_kodu": matched.kaynak_kodu,
+                    "kaynak_adi": matched.kaynak_adi,
+                    "bolum": matched.bolum,
+                    "sayfa": matched.sayfa,
+                    "icerik": matched.icerik,
+                    "karar_turu": matched.karar_turu,
+                })
+        return details
 
 
 # ─── Singleton ────────────────────────────────────────────────────────────────

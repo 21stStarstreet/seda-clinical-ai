@@ -15,6 +15,10 @@ import numpy as np
 import shap
 
 from config.settings import LABEL_NAMES, LABEL_DISPLAY_NAMES
+from explainability.feature_labels import (
+    FEATURE_DISPLAY_MAP as _FEATURE_DISPLAY_MAP,
+    get_feature_display_name as _feature_display_name,
+)
 
 # Matplotlib backend ayarı (headless sunucu için)
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -70,28 +74,41 @@ class SHAPExplainer:
             # Özellik → SHAP değeri eşleştir (rule_* sentetik değişkenleri hariç tut)
             feature_shap = {k: v for k, v in zip(self.feature_names, sv.tolist()) if not k.startswith("rule_")}
 
-            # Magnitude'e göre sırala (en etkili önce)
-            sorted_factors = sorted(
+            # Tüm özellikleri mutlak etkiye göre sırala (en etkili önce)
+            all_sorted_factors = sorted(
                 feature_shap.items(),
                 key=lambda x: abs(x[1]),
                 reverse=True,
-            )[:top_n]
+            )
 
-            # İnsan okunabilir format
-            formatted_factors = []
-            for feat_name, shap_val in sorted_factors:
-                direction = "karar yönünde" if shap_val > 0 else "karar aleyhine"
-                formatted_factors.append({
-                    "ozellik": _feature_display_name(feat_name),
-                    "ozellik_kodu": feat_name,
-                    "shap_degeri": round(float(shap_val), 4),
-                    "etki": f"{'+' if shap_val > 0 else ''}{shap_val:.3f} ({direction})",
-                })
+            def _format_factor_list(pairs: list[tuple[str, float]]) -> list[dict]:
+                items = []
+                for feat_name, shap_val in pairs:
+                    if shap_val > 0:
+                        direction = "karar yönünde"
+                        sign_prefix = "+"
+                    elif shap_val < 0:
+                        direction = "karar aleyhine"
+                        sign_prefix = ""
+                    else:
+                        direction = "etkisiz"
+                        sign_prefix = ""
+                    items.append({
+                        "ozellik": _feature_display_name(feat_name),
+                        "ozellik_kodu": feat_name,
+                        "shap_degeri": round(float(shap_val), 4),
+                        "etki": f"{sign_prefix}{shap_val:.3f} ({direction})",
+                    })
+                return items
+
+            all_formatted_factors = _format_factor_list(all_sorted_factors)
+            formatted_factors = all_formatted_factors[:top_n]
 
             explanations[label] = {
                 "label_adi": LABEL_DISPLAY_NAMES[label],
                 "base_value": round(float(np.squeeze(explainer.expected_value)), 4),
                 "top_faktorler": formatted_factors,
+                "tum_faktorler": all_formatted_factors,
                 "tum_shap": {k: round(v, 4) for k, v in feature_shap.items()},
             }
 
@@ -157,40 +174,4 @@ class SHAPExplainer:
         plt.close()
 
 
-# ─── Yardımcı fonksiyonlar ────────────────────────────────────────────────────
-
-_FEATURE_DISPLAY_MAP = {
-    "tirnak_tutulumu": "Tırnak tutulumu bulgusu",
-    "sabah_turuklugu": "Klinik sabah tutukluğu (>30 dk)",
-    "vki": "Vücut Kitle İndeksi (VKİ) tablosu",
-    "ldl": "LDL Kolesterol seviyesi",
-    "pasi_skoru": "Hesaplanan PASI Skoru",
-    "sigara": "Aktif sigara kullanımı öyкüsü",
-    "vki_obez": "Klinik Obezite Bulgusu (VKİ > 30)",
-    "vki_asiri_obez": "Morbid Obezite Riski (VKİ > 35)",
-    "ldl_yuksek": "Yüksek LDL Profili (>130 mg/dL)",
-    "ldl_cok_yuksek": "Çok Yüksek LDL (>160 mg/dL)",
-    "pasi_orta": "Orta Şiddetli Hastalık Tablosu (PASI 5-10)",
-    "pasi_siddetli": "Şiddetli Hastalık Bulgusu (PASI > 10)",
-    "dlqi": "Dermatoloji Yaşam Kalite İndeksi (DLQI)",
-    "dlqi_yuksek": "Ciddi Yaşam Kalitesi Bozukluğu (DLQI > 10)",
-    "bsa": "Vücut Yüzey Alanı (BSA) Tutulum Oranı",
-    "bsa_genis": "Yaygın Vücut Tutulumu (BSA > %10)",
-    "yas": "Hasta Yaş Faktörü",
-    "genc_hasta": "Erken Başlangıçlı Psoriazis Profili (<40 yaş)",
-    "eklem_bulgulari": "Artüler (Eklem) Bulguları",
-    "tip_plak": "Psoriazis Tipi: Plak",
-    "tip_gutat": "Psoriazis Tipi: Guttat",
-    "tip_inverz": "Psoriazis Tipi: İnvers",
-    "tip_pustular": "Psoriazis Tipi: Püstüler",
-    "tip_eritrodermik": "Psoriazis Tipi: Eritrodermik",
-    "tip_unknown": "Psoriazis Tipi: Bilinmiyor",
-    "onceki_iyi": "Önceki Sistemik Tedavi Yanıtı: İyi",
-    "onceki_kotu": "Önceki Sistemik Tedavi Yanıtı: Kötü",
-    "onceki_yok": "Önceki Sistemik Tedavi: Yok",
-}
-
-
-def _feature_display_name(code: str) -> str:
-    """Özellik kodunu Türkçe görüntü adına çevir."""
-    return _FEATURE_DISPLAY_MAP.get(code, code.replace("_", " ").title())
+# Görüntüleme eşlemeleri `explainability/feature_labels.py` modülünden gelir.

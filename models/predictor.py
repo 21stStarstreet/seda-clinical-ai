@@ -29,10 +29,12 @@ class PredictionResult:
         labels: PatientLabels,
         probabilities: dict[str, float],
         model_version: str,
+        thresholds: Optional[dict[str, float]] = None,
     ):
         self.labels = labels
         self.probabilities = probabilities
         self.model_version = model_version
+        self.thresholds = dict(thresholds) if thresholds else {}
 
     def to_dict(self) -> dict:
         return {
@@ -40,6 +42,11 @@ class PredictionResult:
                 LABEL_DISPLAY_NAMES[label]: {
                     "karar": getattr(self.labels, label),
                     "olasilik": round(self.probabilities[label], 4),
+                    **(
+                        {"esik": round(self.thresholds[label], 4)}
+                        if label in self.thresholds
+                        else {}
+                    ),
                 }
                 for label in LABEL_NAMES
             },
@@ -109,6 +116,7 @@ class Predictor:
             labels=labels,
             probabilities=probabilities,
             model_version=self.version,
+            thresholds=self.thresholds,
         )
 
     def predict_batch(self, patients: list[PatientFeatures]) -> list[PredictionResult]:
